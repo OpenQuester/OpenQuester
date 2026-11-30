@@ -30,7 +30,7 @@ import { ResumeUploadPage } from "./ResumeUploadPage";
 
 afterEach(() => fetchMock.mockReset());
 
-it("shows a recoverable network error instead of a blank resume page", async () => {
+it("retries a network error and rechecks pending files without the archive", async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
@@ -43,12 +43,22 @@ it("shows a recoverable network error instead of a blank resume page", async () 
     </QueryClientProvider>,
   );
   expect(await screen.findByTestId("resume-error")).toBeVisible();
+  fetchMock.mockResolvedValueOnce(
+    Response.json({
+      id: 7,
+      status: "uploading",
+      totalFiles: 1,
+      uploadedFiles: 0,
+      missing: ["a".repeat(32)],
+      uploadLinks: {},
+    }),
+  );
   fetchMock.mockResolvedValue(
     new Response(
       JSON.stringify({
         status: "ready",
-        totalFiles: 0,
-        uploadedFiles: 0,
+        totalFiles: 1,
+        uploadedFiles: 1,
         missing: [],
         uploadLinks: {},
       }),
@@ -56,7 +66,11 @@ it("shows a recoverable network error instead of a blank resume page", async () 
     ),
   );
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Check upload status" }));
   expect(await screen.findByTestId("resume-done")).toBeVisible();
+  expect(fetchMock.mock.calls.every(([request]) => (request as Request).method === "GET")).toBe(
+    true,
+  );
   client.clear();
 });
 

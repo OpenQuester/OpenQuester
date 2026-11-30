@@ -379,7 +379,7 @@ it.each([
               missing: [],
               uploadLinks: {},
             })
-          : json({ error: "status unavailable" }, 503);
+          : json({ error: "status unavailable" }, 500);
       throw new Error(`unexpected request ${request.method} ${url}`);
     });
     const client = new QueryClient({
@@ -434,7 +434,13 @@ it.each([
         ? screen.queryByRole("link", { name: "Finish later" })
         : document.querySelector('a[href="/packages/7/upload"]');
     expect(Boolean(resume)).toBe(!ready);
-    if (!ready && surface === "upload") expect(resume).toHaveAttribute("href", "/packages/mine");
+    if (!ready && surface === "upload") {
+      expect(resume).toHaveAttribute("href", "/packages/mine");
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Its upload status could not be confirmed",
+      );
+      expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+    }
     if (surface === "publish")
       expect(Boolean(document.querySelector('a[href="/games/new"]'))).toBe(ready);
     expect(
