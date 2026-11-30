@@ -10,10 +10,14 @@ import { type ILogger } from "shared/logging/ILogger";
 import { LogPrefix } from "shared/logging/LogPrefix";
 
 export const UPLOAD_CHECK_RETRY_SECONDS = 2;
+// Redis frees the slot when the lease expires, even if the worker crashes.
 const LEASE_MS = 30_000;
 const REDIS_COMMAND_TIMEOUT_MS = 1000;
+// The shared hash tag keeps all script keys in one Redis Cluster slot.
 const KEY_PREFIX = "{package-upload-check}";
 
+// Atomically claim the package and one global slot. Return the slot key on success,
+// 0 if the package is busy or cooling down, or -1 if both global slots are taken.
 const ACQUIRE = `
   if redis.call("EXISTS", KEYS[1], KEYS[2]) > 0 then
     return 0
@@ -27,7 +31,8 @@ const ACQUIRE = `
   return -1
 `;
 
-// A late release must leave a replacement lease and its cooldown untouched.
+// Only the token that owns both keys can set the cooldown and free the slot.
+// An expired worker can therefore finish safely after a new worker takes over.
 const RELEASE = `
   if redis.call("GET", KEYS[1]) == ARGV[1] and redis.call("GET", KEYS[3]) == ARGV[1] then
     if tonumber(ARGV[2]) > 0 then
@@ -37,7 +42,7 @@ const RELEASE = `
   end
 `;
 
-/** Admission is shared by the upload endpoint and cron across API replicas. */
+/** Limits storage checks to one per package and two in total across API replicas and cron. */
 @singleton()
 export class PackageUploadRefreshGate {
   constructor(
@@ -45,11 +50,16 @@ export class PackageUploadRefreshGate {
     @inject(DI_TOKENS.Logger) private readonly logger: ILogger
   ) {}
 
+  /**
+   * Reserve a check before contacting storage. Call the returned function in finally,
+   * passing true if the upload is still unfinished so the same version waits before retrying.
+   */
   public async acquire(
     packageId: number,
     startedAt: number | null
   ): Promise<(cooldown: boolean) => Promise<void>> {
     const packageKey = `${KEY_PREFIX}:package:${packageId}`;
+    // Replacing the content starts a new upload version with its own cooldown.
     const cooldownKey = `${KEY_PREFIX}:cooldown:${packageId}:${startedAt}`;
     const slotKeys = [`${KEY_PREFIX}:slot:1`, `${KEY_PREFIX}:slot:2`];
     const token = randomUUID();
@@ -83,6 +93,7 @@ export class PackageUploadRefreshGate {
     };
   }
 
+  /** Wait up to one second for Redis. A lease granted after that deadline expires on its own. */
   private async evaluate(
     script: string,
     keys: string[],
@@ -102,6 +113,7 @@ export class PackageUploadRefreshGate {
     }
   }
 
+  /** Attach the package ID to Redis errors so an operator can trace the affected upload. */
   private logFailure(message: string, packageId: number, error: unknown): void {
     this.logger.warn(message, {
       prefix: LogPrefix.REDIS,
