@@ -3,6 +3,7 @@
 //   node e2e/support/seed.mjs http://localhost:53000
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
 
@@ -308,11 +309,27 @@ async function finishPackage(base, cookie, title, { id, uploadLinks }, files) {
     if (!put.ok && put.status !== 412)
       throw new Error(`media upload failed: ${put.status} ${await put.text()}`);
   }
-  const check = await fetch(`${base}/v1/packages/${id}/upload`, { headers: { cookie } });
-  if (!check.ok) throw new Error(`confirm package ${id}: ${check.status} ${await check.text()}`);
-  const state = await check.json();
-  if (state.status !== "ready") throw new Error(`Package ${id} still lacks: ${state.missing}`);
+  await confirmSeedUpload(async () => {
+    const res = await fetch(`${base}/v1/packages/${id}/upload`, { headers: { cookie } });
+    return { status: res.status, body: await res.text() };
+  });
   return { id, title };
+}
+
+/** Cron can already hold the lease while a fixture is confirming its last PUT. */
+export async function confirmSeedUpload(read) {
+  for (let attempt = 0; ; attempt++) {
+    const { status, body } = await read();
+    if (attempt < 2 && (status === 429 || status === 503)) {
+      await delay(2000);
+      continue;
+    }
+    if (status !== 200) throw new Error(`Seed upload check failed: HTTP ${status} ${body}`);
+    const state = JSON.parse(body);
+    if (state.status !== "ready")
+      throw new Error(`Seed package ${state.id} still has unconfirmed files: ${state.missing}`);
+    return;
+  }
 }
 
 /** Video, image and audio questions plus a text → video → image sequence. */

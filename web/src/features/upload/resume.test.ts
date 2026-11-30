@@ -62,6 +62,21 @@ describe("resuming an upload from a picked file", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it("respects a zero retry delay and leaves a dated retry to the user", async () => {
+    vi.useFakeTimers();
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "0" } }))
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 503,
+          headers: { "Retry-After": new Date(Date.now() + 60_000).toUTCString() },
+        }),
+      );
+
+    await expect(getUploadState(7)).rejects.toMatchObject({ status: 503 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("rejects media above the package limit before sending the package", async () => {
     const files = Array.from({ length: 1001 }, (_, order) => ({
       file: { md5: order.toString(16).padStart(32, "0"), type: "image" as const },

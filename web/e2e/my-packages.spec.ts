@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 
 import { expectNoHorizontalScroll, shot } from "./support/game";
-import { makePng } from "./support/seed.mjs";
+import { confirmSeedUpload, makePng } from "./support/seed.mjs";
 
 /** A fresh full account per test (dev-only login), so "my packages" are only this test's. */
 async function signInAsNewAuthor(page: Page): Promise<number> {
@@ -68,9 +68,10 @@ async function publishPackage(page: Page, title: string): Promise<number> {
   });
   // 412: another test already stored these exact bytes.
   expect([200, 201, 204, 412], "picture stored").toContain(put.status());
-  const check = await page.request.get(`/v1/packages/${id}/upload`);
-  expect(check.ok(), await check.text()).toBeTruthy();
-  expect((await check.json()).status).toBe("ready");
+  await confirmSeedUpload(async () => {
+    const check = await page.request.get(`/v1/packages/${id}/upload`);
+    return { status: check.status(), body: await check.text() };
+  });
   return id as number;
 }
 

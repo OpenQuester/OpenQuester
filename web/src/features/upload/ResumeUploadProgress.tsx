@@ -12,12 +12,16 @@ export function ResumeUploadProgress({
   error,
   onFile,
   onUploadStashed,
+  onCheck,
+  checking,
 }: {
   state: UploadState;
   stashed: number;
   error?: string;
   onFile: (file: File) => void;
   onUploadStashed: () => void;
+  onCheck: () => void;
+  checking: boolean;
 }) {
   const { t } = useTranslation();
   return (
@@ -41,6 +45,9 @@ export function ResumeUploadProgress({
             />
           </div>
           <p className="m-0 text-soft">{t("upload.unfinishedHelp")}</p>
+          <Button className="sm:self-start" onClick={onCheck} disabled={checking}>
+            {t("upload.checkAgain")}
+          </Button>
         </div>
       </Card>
       {error && (

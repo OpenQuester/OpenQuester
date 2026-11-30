@@ -567,7 +567,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
+                    };
                 };
                 /** @description An upload check is active or cooling down for this package, or its content changed during the check. */
                 429: {
@@ -576,9 +578,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": {
-                            error: string;
-                        };
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
                     };
                 };
                 /** @description Shared upload verification capacity is temporarily unavailable. */
@@ -588,9 +588,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": {
-                            error: string;
-                        };
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
                     };
                 };
                 /** @description The storage bucket is full. */
@@ -598,7 +596,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
+                    };
                 };
             };
         };
@@ -6285,15 +6285,15 @@ export interface components {
          * @enum {string}
          */
         PackageUploadStatus: "uploading" | "ready";
-        /** @description Where a package's media upload stands. Checking asks storage about every file not confirmed yet and marks the package ready once all are stored. */
+        /** @description Upload progress after a bounded storage check. The package becomes ready after all media are confirmed and measured storage quotas pass. */
         PackageUploadProgress: {
             id: number;
             status: components["schemas"]["PackageUploadStatus"];
             /** @description Distinct media files the package uses */
             totalFiles: number;
-            /** @description Of those, how many storage holds */
+            /** @description Number of files confirmed in storage */
             uploadedFiles: number;
-            /** @description MD5s storage doesn't have yet */
+            /** @description Unconfirmed media files, including any the check could not verify before its deadline */
             missing: string[];
             /** @description A fresh presigned PUT link per missing MD5 */
             uploadLinks: {

@@ -66,7 +66,9 @@ Estimates are advisory; server limits use actual prepared sizes.
 for unconfirmed MD5s. A check already in progress, cooling down, or made
 stale by a replacement returns **429**. If the shared verification slots or
 Redis are unavailable it returns **503**. Both responses set `Retry-After: 2`.
-The web app retries the status request up to twice and resumes in this order:
+The web app retries the status request up to twice. After a partial check,
+the author can check again without selecting the archive or sending files.
+If files still need uploading, the web app resumes in this order:
 
 1. Files of an unfinished upload are kept in IndexedDB (`oq-uploads`) per
    package until each is uploaded, so the same browser resumes with one tap

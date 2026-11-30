@@ -974,6 +974,8 @@
     "partial_one": "{{count}} media file didn't upload",
     "partial_other": "{{count}} media files didn't upload",
     "retryFiles": "Retry those files",
+    "confirmationPending": "The package was saved. Its upload status could not be confirmed.",
+    "checkAgain": "Check upload status",
     "tryAgain": "Try again",
     "networkError": "Lost connection while uploading. Check your network and try again.",
     "serverRejected": "The server didn't accept this package: {{message}}",

@@ -226,10 +226,13 @@ export async function getUploadState(id: number, signal?: AbortSignal): Promise<
     if (attempt === UPLOAD_CHECK_RETRIES || (response.status !== 429 && response.status !== 503)) {
       return unwrap(Promise.resolve(result));
     }
-    const seconds = Number(response.headers.get("Retry-After")) || UPLOAD_CHECK_FALLBACK_SECONDS;
-    // Leave long server-directed delays to the existing manual retry.
-    if (seconds < 0 || seconds > 5) return unwrap(Promise.resolve(result));
-    await new Promise<void>((resolve) => setTimeout(resolve, seconds * 1000));
+    const retryAfter = response.headers.get("Retry-After");
+    const seconds = retryAfter === null ? UPLOAD_CHECK_FALLBACK_SECONDS : Number(retryAfter);
+    // Only retry short delta-seconds automatically. Other directives need a manual retry.
+    if (!Number.isInteger(seconds) || seconds < 0 || seconds > 5) {
+      return unwrap(Promise.resolve(result));
+    }
+    if (seconds > 0) await new Promise<void>((resolve) => setTimeout(resolve, seconds * 1000));
   }
 }
 
@@ -343,6 +346,15 @@ export async function resumeUpload(
 ): Promise<UploadResult & { unmatched: string[] }> {
   onProgress(idle("checking"));
   const state = await getUploadState(id);
+  return resumeWithState(state, files, onProgress);
+}
+
+async function resumeWithState(
+  state: UploadState,
+  files: Map<string, MediaFile>,
+  onProgress: (p: UploadProgress) => void,
+): Promise<UploadResult & { unmatched: string[] }> {
+  const id = state.id;
   if (state.status === "ready") {
     await clearStash(id);
     return { id, failed: [], state, unmatched: [] };
@@ -379,7 +391,7 @@ export async function resumeFromFile(
   const state = await getUploadState(id);
   const covered = (files: Map<string, MediaFile>) => state.missing.every((m) => files.has(m));
   const files = new Map([...(await loadStash(id, state.missing)), ...parsed.files]);
-  if (state.status === "ready" || covered(files)) return resumeUpload(id, files, onProgress);
+  if (state.status === "ready" || covered(files)) return resumeWithState(state, files, onProgress);
 
   let source = parsed;
   if (parsed.files.size > 0) {

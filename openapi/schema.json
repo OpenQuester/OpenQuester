@@ -841,7 +841,12 @@
             }
           },
           "413": {
-            "description": "A measured file, package or uploader storage limit was exceeded."
+            "description": "A measured file, package or uploader storage limit was exceeded.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/GeneralErrorResponse" }
+              }
+            }
           },
           "429": {
             "description": "An upload check is active or cooling down for this package, or its content changed during the check.",
@@ -852,11 +857,7 @@
             },
             "content": {
               "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": { "error": { "type": "string" } },
-                  "required": ["error"]
-                }
+                "schema": { "$ref": "#/components/schemas/GeneralErrorResponse" }
               }
             }
           },
@@ -869,16 +870,17 @@
             },
             "content": {
               "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": { "error": { "type": "string" } },
-                  "required": ["error"]
-                }
+                "schema": { "$ref": "#/components/schemas/GeneralErrorResponse" }
               }
             }
           },
           "507": {
-            "description": "The storage bucket is full."
+            "description": "The storage bucket is full.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/GeneralErrorResponse" }
+              }
+            }
           }
         }
       }
@@ -11655,7 +11657,7 @@
       },
       "PackageUploadProgress": {
         "type": "object",
-        "description": "Where a package's media upload stands. Checking asks storage about every file not confirmed yet and marks the package ready once all are stored.",
+        "description": "Upload progress after a bounded storage check. The package becomes ready after all media are confirmed and measured storage quotas pass.",
         "properties": {
           "id": {
             "type": "integer"
@@ -11669,14 +11671,14 @@
           },
           "uploadedFiles": {
             "type": "integer",
-            "description": "Of those, how many storage holds"
+            "description": "Number of files confirmed in storage"
           },
           "missing": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "MD5s storage doesn't have yet"
+            "description": "Unconfirmed media files, including any the check could not verify before its deadline"
           },
           "uploadLinks": {
             "type": "object",

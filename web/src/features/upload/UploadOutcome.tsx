@@ -27,12 +27,14 @@ export function UploadPartial({
                 uploaded: step.state.uploadedFiles,
                 total: step.state.totalFiles,
               })
-            : t("upload.partial", { count: step.failed.length })}
+            : step.failed.length > 0
+              ? t("upload.partial", { count: step.failed.length })
+              : t("upload.confirmationPending")}
         </p>
         <p className="m-0 text-soft">{t("upload.unfinishedHelp")}</p>
         <div className="flex flex-wrap gap-3">
           <Button variant="accent" size="lg" onClick={onRetry}>
-            {t("upload.retryFiles")}
+            {t(step.failed.length > 0 ? "upload.retryFiles" : "upload.tryAgain")}
           </Button>
           <Link to="/packages/mine" className={linkStyles.largeOutline}>
             {t("upload.resumeLater")}

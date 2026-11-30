@@ -578,7 +578,7 @@ describe("Storage limits", () => {
     expect(await fileRepo.count({ where: { filename: md5(8) } })).toBeGreaterThan(0);
     expect(await fileRepo.count({ where: { filename: md5(9) } })).toBeGreaterThan(0);
     expect(deleteObjects).toHaveBeenCalledTimes(1);
-    expect(deleteObjects.mock.calls[0][1]).toEqual([expect.stringContaining(md5(7))]);
+    expect(deleteObjects.mock.calls[0][1]).toEqual([`a/aa/${md5(7)}`]);
     const me = await http.get("/v1/me/storage").set("Cookie", cookie);
     expect(me.body.usedBytes).toBe(200);
   });

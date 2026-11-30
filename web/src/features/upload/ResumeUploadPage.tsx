@@ -64,6 +64,8 @@ export function ResumeUploadPage() {
           error={run.error}
           onFile={(f) => void pick(f)}
           onUploadStashed={() => void uploadStashed()}
+          onCheck={() => void state.refetch()}
+          checking={state.isFetching}
         />
       ) : null}
     </UploadPageLayout>
