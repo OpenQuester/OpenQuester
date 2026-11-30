@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import {
   afterAll,
   afterEach,
@@ -227,13 +228,15 @@ describe("Package upload state", () => {
   it("fails closed when Redis admission does not respond", async () => {
     const redis = container.resolve(RedisService);
     const gate = new PackageUploadRefreshGate(redis, container.resolve<ILogger>(DI_TOKENS.Logger));
-    jest.spyOn(redis, "eval").mockImplementationOnce(() => new Promise(() => {}));
+    const redisReply = new AbortController();
+    jest.spyOn(redis, "eval").mockImplementationOnce(() => once(redisReply.signal, "abort"));
     jest.useFakeTimers();
     try {
       const denied = expect(gate.acquire(1, 1)).rejects.toMatchObject({ code: 503 });
       await jest.advanceTimersByTimeAsync(1000);
       await denied;
     } finally {
+      redisReply.abort();
       jest.useRealTimers();
     }
   });
@@ -287,10 +290,10 @@ describe("Package upload state", () => {
     const head = jest.mocked(container.resolve(S3ObjectStorage).headObject);
     head.mockClear().mockImplementation(async (_bucket, _key, signal) => {
       if (signal !== check.signal) return null;
-      return new Promise((_, reject) => {
-        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-        if (head.mock.calls.length === 4) check.abort();
-      });
+      const aborted = once(signal, "abort");
+      if (head.mock.calls.length === 4) check.abort();
+      await aborted;
+      throw signal.reason;
     });
 
     const res = await http.get(`/v1/packages/${created.body.id}/upload`).set("Cookie", cookie);

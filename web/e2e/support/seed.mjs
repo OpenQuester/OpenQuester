@@ -157,20 +157,9 @@ export async function seedPackage(base, title = "Demo: every question type") {
     body: JSON.stringify({ content: demoPackage(title, md5) }),
   });
   if (!res.ok) throw new Error(`package upload failed: ${res.status} ${await res.text()}`);
-  const { id, uploadLinks } = await res.json();
-  for (const [name, url] of Object.entries(uploadLinks)) {
-    if (name !== md5) continue;
-    const put = await fetch(url, {
-      method: "PUT",
-      headers: {
-        "content-md5": createHash("md5").update(png).digest("base64"),
-        "content-type": "image/png",
-      },
-      body: png,
-    });
-    if (!put.ok) throw new Error(`media upload failed: ${put.status} ${await put.text()}`);
-  }
-  return { id, title };
+  return finishPackage(base, cookie, title, await res.json(), {
+    [md5]: { body: png, type: "image/png" },
+  });
 }
 
 /** A wide board: 6 themes with 10 questions each, like many SIGame packages. */
@@ -216,9 +205,9 @@ export async function seedBigPackage(base, title = "Big board") {
     }),
   });
   if (!res.ok) throw new Error(`big package upload failed: ${res.status} ${await res.text()}`);
-  const { id, uploadLinks } = await res.json();
-  await uploadFiles(uploadLinks, { [brokenMd5]: { body: broken, type: "image/png" } });
-  return { id, title };
+  return finishPackage(base, cookie, title, await res.json(), {
+    [brokenMd5]: { body: broken, type: "image/png" },
+  });
 }
 
 /** "Everyone answers" questions plus an ordinary automatic number question. */
@@ -302,21 +291,28 @@ export async function seedAllPlayPackage(base, title = "Everyone answers") {
   return { id, title };
 }
 
-/** Uploads each file the server asks for; `files` maps md5 to body and type. */
-async function uploadFiles(uploadLinks, files) {
+/** Upload the media and confirm readiness before a game can use the fixture. */
+async function finishPackage(base, cookie, title, { id, uploadLinks }, files) {
   for (const [name, url] of Object.entries(uploadLinks)) {
     const file = files[name];
-    if (!file) continue;
+    if (!file) throw new Error(`Missing seed media: ${name}`);
     const put = await fetch(url, {
       method: "PUT",
       headers: {
         "content-md5": createHash("md5").update(file.body).digest("base64"),
+        "if-none-match": "*",
         "content-type": file.type,
       },
       body: file.body,
     });
-    if (!put.ok) throw new Error(`media upload failed: ${put.status} ${await put.text()}`);
+    if (!put.ok && put.status !== 412)
+      throw new Error(`media upload failed: ${put.status} ${await put.text()}`);
   }
+  const check = await fetch(`${base}/v1/packages/${id}/upload`, { headers: { cookie } });
+  if (!check.ok) throw new Error(`confirm package ${id}: ${check.status} ${await check.text()}`);
+  const state = await check.json();
+  if (state.status !== "ready") throw new Error(`Package ${id} still lacks: ${state.missing}`);
+  return { id, title };
 }
 
 /** Video, image and audio questions plus a text → video → image sequence. */
@@ -408,9 +404,7 @@ export async function seedMediaPackage(base, title = "Media check") {
     }),
   });
   if (!res.ok) throw new Error(`media package upload failed: ${res.status} ${await res.text()}`);
-  const { id, uploadLinks } = await res.json();
-  await uploadFiles(uploadLinks, files);
-  return { id, title };
+  return finishPackage(base, cookie, title, await res.json(), files);
 }
 
 // Run directly (node e2e/support/seed.mjs …); a file URL compares on every OS

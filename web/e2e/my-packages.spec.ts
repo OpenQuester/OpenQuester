@@ -68,6 +68,9 @@ async function publishPackage(page: Page, title: string): Promise<number> {
   });
   // 412: another test already stored these exact bytes.
   expect([200, 201, 204, 412], "picture stored").toContain(put.status());
+  const check = await page.request.get(`/v1/packages/${id}/upload`);
+  expect(check.ok(), await check.text()).toBeTruthy();
+  expect((await check.json()).status).toBe("ready");
   return id as number;
 }
 
