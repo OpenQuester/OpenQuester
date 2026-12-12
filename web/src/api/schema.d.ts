@@ -952,7 +952,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Validate oauth2 token */
+        /**
+         * Sign in with a Discord OAuth2 access token
+         * @description Requires an unexpired Bearer authorization for the configured Discord application, the identify scope and a matching Discord account.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -975,8 +978,17 @@ export interface paths {
                         "application/json": components["schemas"]["ResponseUser"];
                     };
                 };
-                /** @description User have error during logging */
+                /** @description Invalid login request */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
+                    };
+                };
+                /** @description The Discord authorization is invalid or belongs to another application. */
+                401: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1036,7 +1048,7 @@ export interface paths {
                         "application/json": components["schemas"]["GeneralErrorResponse"];
                     };
                 };
-                /** @description Discord refused the code (`discord_code_exchange_failed`) */
+                /** @description Discord refused the code or the authorization was invalid (`discord_code_exchange_failed` or `discord_token_rejected`). */
                 401: {
                     headers: {
                         [name: string]: unknown;
@@ -3363,7 +3375,10 @@ export interface components {
         InputOauthLogin: {
             /** @example HSXxyt6nrbW5Gtqw5BWfHPYk9lxDOj */
             token: string;
-            /** @example Bearer */
+            /**
+             * @description Bearer. When omitted, token can also contain the complete Bearer header.
+             * @example Bearer
+             */
             tokenSchema?: string | null;
             /**
              * @example discord

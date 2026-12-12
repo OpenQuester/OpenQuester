@@ -1221,7 +1221,8 @@
     },
     "/v1/auth/oauth2": {
       "post": {
-        "summary": "Validate oauth2 token",
+        "summary": "Sign in with a Discord OAuth2 access token",
+        "description": "Requires an unexpired Bearer authorization for the configured Discord application, the identify scope and a matching Discord account.",
         "tags": [
           "Auth"
         ],
@@ -1247,7 +1248,17 @@
             }
           },
           "400": {
-            "description": "User have error during logging",
+            "description": "Invalid login request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The Discord authorization is invalid or belongs to another application.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1298,7 +1309,7 @@
             }
           },
           "401": {
-            "description": "Discord refused the code (`discord_code_exchange_failed`)",
+            "description": "Discord refused the code or the authorization was invalid (`discord_code_exchange_failed` or `discord_token_rejected`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3811,6 +3822,7 @@
             ]
           },
           "tokenSchema": {
+            "description": "Bearer. When omitted, token can also contain the complete Bearer header.",
             "type": [
               "string",
               "null"
