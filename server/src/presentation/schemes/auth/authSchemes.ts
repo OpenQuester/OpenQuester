@@ -4,7 +4,8 @@ import { type GuestLoginDTO } from "domain/types/dto/auth/GuestLoginDTO";
 import { nameScheme } from "../user/userSchemes";
 
 export const socketAuthScheme = Joi.object({
-  socketId: Joi.string().required(),
+  socketId: Joi.string().max(128).required(),
+  challenge: Joi.string().hex().length(64).required(),
 });
 
 /**

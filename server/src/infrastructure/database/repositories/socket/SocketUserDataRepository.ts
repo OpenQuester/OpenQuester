@@ -133,7 +133,7 @@ export class SocketUserDataRepository {
   }
 
   /**
-   * Create socket session and reverse lookup atomically (MULTI/EXEC).
+   * Only bind when neither key was claimed by a concurrent authentication.
    */
   public async set(
     socketId: string,
@@ -143,31 +143,23 @@ export class SocketUserDataRepository {
       language: string;
       mutedUntil?: string | Date | null;
     }
-  ): Promise<void> {
-    const sessionKey = this.getSessionKey(socketId);
-    const userKey = this.getUserKey(data.userId);
-
-    const multi = this.redisRepository.multi();
-    multi.hset(sessionKey, {
-      id: data.userId.toString(),
-      sessionVersion: String(data.sessionVersion ?? 0),
-      gameId: "null",
-      mutedUntil: this.serializeMutedUntil(data.mutedUntil)
-    });
-    multi.expire(sessionKey, SOCKET_GAME_AUTH_TTL);
-    multi.set(userKey, socketId, "EX", SOCKET_GAME_AUTH_TTL);
-
-    const results = await multi.exec();
-
-    if (!results) {
-      throw new Error("Failed to create socket session: transaction returned null");
-    }
-
-    for (const [err] of results) {
-      if (err) {
-        throw err;
-      }
-    }
+  ): Promise<boolean> {
+    const bound = await this.redisRepository.eval(
+      `if redis.call('EXISTS', KEYS[1], KEYS[2]) > 0 then return 0 end
+       redis.call('HSET', KEYS[1], 'id', ARGV[1], 'sessionVersion', ARGV[2], 'gameId', 'null', 'mutedUntil', ARGV[3])
+       redis.call('EXPIRE', KEYS[1], ARGV[5])
+       redis.call('SET', KEYS[2], ARGV[4], 'EX', ARGV[5])
+       return 1`,
+      2,
+      this.getSessionKey(socketId),
+      this.getUserKey(data.userId),
+      data.userId,
+      data.sessionVersion ?? 0,
+      this.serializeMutedUntil(data.mutedUntil),
+      socketId,
+      SOCKET_GAME_AUTH_TTL
+    );
+    return bound === 1;
   }
 
   /**

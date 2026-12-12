@@ -9,6 +9,7 @@ import { container } from "tsyringe";
 import { Repository } from "typeorm";
 import { GameClientSocket } from "./SocketIOGameTestUtils";
 import { connectSocket } from "tests/e2e/harness/SocketTestWait";
+import { socketCredentials } from "tests/e2e/harness/socketCredentials";
 import { TEST_TIMEOUTS } from "tests/utils/TestTimeouts";
 
 export class SocketGameTestUserUtils {
@@ -89,7 +90,7 @@ export class SocketGameTestUserUtils {
     const authRes = await this.httpClient
       .post("/v1/auth/socket")
       .set("Cookie", cookie)
-      .send({ socketId: socket.id });
+      .send(await socketCredentials(socket));
 
     if (authRes.status !== 200) {
       throw new Error(`Failed to authenticate socket: ${JSON.stringify(authRes.body)}`);
