@@ -70,21 +70,13 @@ const main = async () => {
   // Initialize api context
   const app = express();
 
-  const origins = process.env.SOCKET_IO_CORS_ORIGINS ?? process.env.CORS_ORIGINS;
-
-  const allowedHosts = origins ? origins.split(",") : [];
-  let allOriginsAllowed = allowedHosts.includes("*");
-
-  // No gray method in PinoLogger; use info with prefix for now
-  logger.info(`Allowed CORS origins for socket.io: [${allowedHosts}]`, {
+  const env = Environment.getInstance(logger, { overwrite: true });
+  env.load();
+  const socketOrigins = env.SOCKET_IO_CORS_ORIGINS;
+  const allowAll = socketOrigins.includes("*");
+  logger.info(`Allowed CORS origins for socket.io: [${socketOrigins}]`, {
     prefix: LogPrefix.IO_CORS
   });
-  if (allowedHosts.some((host) => host === "*")) {
-    allOriginsAllowed = true;
-    logger.warn("Current socket.io CORS allows all origins !!", {
-      prefix: LogPrefix.IO_CORS
-    });
-  }
 
   const redis = RedisConfig.getClient();
   const sub = RedisConfig.getSubClient();
@@ -94,27 +86,11 @@ const main = async () => {
 
   const httpServer = createServer(app);
   const io = new IOServer(httpServer, {
-    cors: {
-      origin: (origin, callback) => {
-        if (allOriginsAllowed || !origin) {
-          return callback(null, true);
-        }
-
-        try {
-          const domain = new URL(origin).hostname;
-          const isOriginAllowed = allowedHosts.some(
-            (allowedHost) =>
-              domain === allowedHost || domain.endsWith(`.${allowedHost}`) || origin === allowedHost
-          );
-
-          if (isOriginAllowed) {
-            return callback(null, origin);
-          }
-          return callback(new Error(`CORS policy: Origin '${origin}' is not allowed`));
-        } catch {
-          return callback(new Error("CORS policy: Invalid origin provided"));
-        }
-      }
+    cors: { origin: allowAll ? true : socketOrigins },
+    // WebSocket upgrades need an explicit decision, independent of CORS response headers.
+    allowRequest: (request, callback) => {
+      const origin = request.headers.origin;
+      callback(null, origin === undefined || allowAll || socketOrigins.includes(origin));
     },
     adapter: createAdapter(redis, sub),
     cookie: true,
@@ -124,8 +100,7 @@ const main = async () => {
 
   const context = new ApiContext({
     db: Database.getInstance(AppDataSource, logger),
-    // Overwrite to ensure that logger is async
-    env: Environment.getInstance(logger, { overwrite: true }),
+    env,
     io,
     app,
     httpServer,
@@ -155,8 +130,6 @@ const main = async () => {
     prefix: LogPrefix.SERVER,
     pid: process.pid
   });
-
-  context.env.load(false);
 
   const api = new ServeApi(context);
   activeShutdownResources.api = api;

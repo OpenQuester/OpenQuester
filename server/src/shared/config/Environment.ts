@@ -5,6 +5,7 @@ import path from "path";
 import { type LoggerOptions } from "typeorm";
 
 import { CRON_EXP_2_AM_DAILY, CRON_EXP_3_AM_DAILY } from "domain/constants/cron";
+import { getDiscordActivityOrigin } from "domain/constants/discord";
 import { DEFAULT_API_PORT } from "domain/constants/server";
 import { SESSION_SECRET_REDIS_NSP } from "domain/constants/session";
 import { ServerResponse } from "domain/enums/ServerResponse";
@@ -16,6 +17,20 @@ import { SessionUtils } from "infrastructure/utils/SessionUtils";
 import { type ILogger } from "shared/logging/ILogger";
 import { type LogLevel } from "shared/logging/LoggerTypes";
 import { LogPrefix } from "shared/logging/LogPrefix";
+
+/** Match browser serialization. Reject paths, credentials, wildcards and opaque origins. */
+function isWebOrigin(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      url.origin === value &&
+      !value.includes("*")
+    );
+  } catch {
+    return false;
+  }
+}
 
 /** Discord REST API base URL; only overridden to point tests at a local fake */
 const DEFAULT_DISCORD_API_URL = "https://discord.com/api";
@@ -46,6 +61,8 @@ export class Environment {
   public API_DOMAIN!: string;
   public API_PORT!: number;
   public CORS_ORIGINS!: string[];
+  public SOCKET_IO_CORS_ORIGINS!: string[];
+  public SESSION_SAME_SITE!: "lax" | "none";
   public DB_TYPE!: string;
   public DB_NAME!: string;
   public DB_USER!: string;
@@ -237,18 +254,17 @@ export class Environment {
 
     this.loadRedis();
     this.API_DOMAIN = this.getEnvVar("API_DOMAIN", "string", "localhost");
-    this.CORS_ORIGINS = this.getEnvVar("CORS_ORIGINS", "string", "*").split(",");
+    const crossSite = this.getEnvVar("SESSION_CROSS_SITE", "boolean", false);
+    this.SESSION_SAME_SITE = this._type === EnvType.PROD && crossSite ? "none" : "lax";
     this.SOCKET_IO_ADMIN_UI_ENABLE = this.getEnvVar("SOCKET_IO_ADMIN_UI_ENABLE", "boolean", false);
-    this.SOCKET_IO_ADMIN_UI_USERNAME = this.getEnvVar(
-      "SOCKET_IO_ADMIN_UI_USERNAME",
-      "string",
-      "admin"
-    );
-    this.SOCKET_IO_ADMIN_UI_PASSWORD = this.getEnvVar(
-      "SOCKET_IO_ADMIN_UI_PASSWORD",
-      "string",
-      "admin"
-    );
+    this.SOCKET_IO_ADMIN_UI_USERNAME = process.env.SOCKET_IO_ADMIN_UI_USERNAME?.trim() ?? "";
+    this.SOCKET_IO_ADMIN_UI_PASSWORD = process.env.SOCKET_IO_ADMIN_UI_PASSWORD ?? "";
+    if (
+      this.SOCKET_IO_ADMIN_UI_ENABLE &&
+      (!this.SOCKET_IO_ADMIN_UI_USERNAME || !this.SOCKET_IO_ADMIN_UI_PASSWORD.trim())
+    ) {
+      throw new ServerError("SOCKET_IO_ADMIN_UI requires an explicit username and password");
+    }
     this.DISCORD_CLIENT_ID = (
       (this.getEnvVar("DISCORD_CLIENT_ID", "string", "", true) as string | undefined) ?? ""
     ).trim();
@@ -263,6 +279,10 @@ export class Environment {
         | string
         | undefined) ?? DEFAULT_DISCORD_API_URL
     ).replace(/\/+$/, "");
+    this.CORS_ORIGINS = this.browserOrigins("CORS_ORIGINS");
+    this.SOCKET_IO_CORS_ORIGINS = process.env.SOCKET_IO_CORS_ORIGINS?.trim()
+      ? this.browserOrigins("SOCKET_IO_CORS_ORIGINS")
+      : this.CORS_ORIGINS;
     const adminEmails = this.getEnvVar("ADMIN_EMAILS", "string", "", true) as string | undefined;
     this.ADMIN_EMAILS = [
       ...new Set(
@@ -272,6 +292,24 @@ export class Environment {
           .filter((email: string) => email.length > 0)
       )
     ];
+  }
+
+  private browserOrigins(key: "CORS_ORIGINS" | "SOCKET_IO_CORS_ORIGINS"): string[] {
+    const configured = process.env[key]?.trim();
+    const production = this._type === EnvType.PROD;
+    if (!production && (!configured || configured === "*")) return ["*"];
+
+    const origins = (configured ?? "").split(",").map((entry) => entry.trim());
+    for (const value of origins) {
+      if (!isWebOrigin(value)) {
+        throw new ServerError(`${key} must list exact HTTP(S) origins including scheme and port`);
+      }
+    }
+
+    if (this.DISCORD_ACTIVITY_ENABLED) {
+      origins.push(getDiscordActivityOrigin(this.DISCORD_CLIENT_ID));
+    }
+    return [...new Set(origins)];
   }
 
   private loadRedis(): void {
