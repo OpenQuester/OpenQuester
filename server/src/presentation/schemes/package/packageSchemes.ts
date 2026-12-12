@@ -3,7 +3,11 @@ import { validateQuestionScript } from "domain/logic/question/validateQuestionSc
 import Joi from "joi";
 import { answerFormat } from "domain/logic/question/answerFormat";
 
-import { CONTENT_ITEM_MAX_TIME, MAX_QUESTION_PRICE_UPLOAD } from "domain/constants/game";
+import {
+  CONTENT_ITEM_MAX_TIME,
+  MAX_CONTENT_FILES,
+  MAX_QUESTION_PRICE_UPLOAD
+} from "domain/constants/game";
 import { LIMIT_MAX, LIMIT_MIN, OFFSET_MIN } from "domain/constants/pagination";
 import { AgeRestriction } from "domain/enums/game/AgeRestriction";
 import { AnswerType } from "domain/enums/package/AnswerType";
@@ -140,8 +144,8 @@ const baseQuestionSchema = Joi.object<PackageQuestionInput>({
   answerDelay: Joi.number().allow(null).default(5000),
   showAnswerDuration: Joi.number().required(),
   questionComment: Joi.string().allow(null, ""),
-  questionFiles: Joi.array().items(packageFileSchema).allow(null),
-  answerFiles: Joi.array().items(packageFileSchema).allow(null)
+  questionFiles: Joi.array().items(packageFileSchema).max(MAX_CONTENT_FILES).allow(null),
+  answerFiles: Joi.array().items(packageFileSchema).max(MAX_CONTENT_FILES).allow(null)
 });
 
 const secretPriceRuleSchema = Joi.alternatives()

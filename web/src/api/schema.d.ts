@@ -296,7 +296,7 @@ export interface paths {
                         "application/json": components["schemas"]["PackageCorruptedResponse"];
                     };
                 };
-                /** @description The package references more than 1,000 distinct media files, or a file, package or uploader storage limit was exceeded. The message identifies the limit. */
+                /** @description The package exceeds a structural limit, references more than 1,000 distinct media files, or exceeds a file, package or uploader storage limit. The message identifies the limit. */
                 413: {
                     headers: {
                         [name: string]: unknown;
@@ -417,7 +417,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description The package references more than 1,000 distinct media files, or a file, package or uploader storage limit was exceeded. The message identifies the limit. */
+                /** @description The package exceeds a structural limit, references more than 1,000 distinct media files, or exceeds a file, package or uploader storage limit. The message identifies the limit. */
                 413: {
                     headers: {
                         [name: string]: unknown;
@@ -4354,7 +4354,7 @@ export interface components {
             /** @description Themes in the round */
             themes: components["schemas"]["PackageTheme"][];
         };
-        /** @description Input for creating a new package; author is set via authentication */
+        /** @description Authentication determines the author. Uploads and replacements allow up to 300 question files and 300 answer files per question. Package limits are 1,000 questions, 100 tags and 2,000 entries total. Count each tag, logo, round, theme, question, choice option, question file and answer file once per occurrence, including repeated hashes. */
         PackageCreateInputData: {
             /**
              * @description Title of the package

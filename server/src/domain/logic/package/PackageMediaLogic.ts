@@ -20,11 +20,16 @@ export class PackageMediaLogic {
    * question and answer files of every question, and choice answer images.
    */
   public static collectFiles(content: PackageMediaContent): Map<string, Set<PackageFileType>> {
-    const files = new Map<string, Set<PackageFileType>>();
+    return this.fileKinds(this.media(content));
+  }
 
-    const addFile = (file: PackageFileDTO | null | undefined): void => {
+  public static fileKinds(
+    media: Iterable<PackageFileDTO | null | undefined>
+  ): Map<string, Set<PackageFileType>> {
+    const files = new Map<string, Set<PackageFileType>>();
+    for (const file of media) {
       if (!file?.md5) {
-        return;
+        continue;
       }
 
       const kind =
@@ -34,29 +39,30 @@ export class PackageMediaLogic {
       const kinds = files.get(file.md5) ?? new Set<PackageFileType>();
       kinds.add(kind);
       files.set(file.md5, kinds);
-    };
+    }
+    return files;
+  }
 
-    addFile(content.logo?.file);
+  private static *media(content: PackageMediaContent) {
+    yield content.logo?.file;
 
     for (const round of content.rounds ?? []) {
       for (const theme of round.themes ?? []) {
         for (const question of theme.questions ?? []) {
           for (const questionFile of question.questionFiles ?? []) {
-            addFile(questionFile.file);
+            yield questionFile.file;
           }
 
           for (const answerFile of question.answerFiles ?? []) {
-            addFile(answerFile.file);
+            yield answerFile.file;
           }
 
           // Choice questions: an answer option can be a picture
           for (const answer of question.answers ?? []) {
-            addFile(answer.file);
+            yield answer.file;
           }
         }
       }
     }
-
-    return files;
   }
 }
