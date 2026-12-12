@@ -18,6 +18,11 @@ deleting files, permissions, server health and logs. An admin picks a role in th
 applies the preset) and can then tick any permission on or off for that person
 (`PUT /v1/admin/api/users/{id}/permissions`, `GET /v1/admin/api/roles`).
 
+Session and permission checks read committed account state from PostgreSQL.
+After a revocation or ban commits, a later check sees the change even if an
+older read fills Redis late. Only the game card's creator ID and username
+use the five-minute user cache. Cached profiles cannot authorize actions.
+
 Guards on every admin action on another account (`AdminService.assertCanModerateUser`):
 
 - Nobody acts on their own account (`cannot_moderate_self`, 403).

@@ -72,10 +72,7 @@ describe("Admin panel moderation", () => {
     return [...existing, ...created];
   }
 
-  /**
-   * A signed-in account holding exactly these permissions. Permissions are
-   * saved before sign-in because the user cache keeps what login loaded.
-   */
+  /** A signed-in account holding exactly these permissions. */
   async function staff(
     username: string,
     permissions: readonly string[]

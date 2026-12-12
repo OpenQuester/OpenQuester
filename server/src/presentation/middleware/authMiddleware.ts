@@ -4,7 +4,6 @@ import { container } from "tsyringe";
 
 import { TranslateService as ts } from "domain/utils/TranslateService";
 import { UserService } from "application/services/user/UserService";
-import { USER_RELATIONS, USER_SELECT_FIELDS } from "domain/constants/user";
 import { ClientResponse } from "domain/enums/ClientResponse";
 import { ClientError } from "domain/errors/ClientError";
 import { HttpStatus } from "domain/enums/HttpStatus";
@@ -71,12 +70,8 @@ export const verifySession =
     const user = await container
       .resolve(UserService)
       .getUserBySession(req.session.userId, {
-        select: USER_SELECT_FIELDS,
-        relations: USER_RELATIONS,
-        relationSelects: {
-          avatar: ["id", "filename"],
-          permissions: ["id", "name"]
-        }
+        select: ["id", "is_guest"],
+        relations: []
       })
       .catch((error: unknown) => {
         if (error instanceof ClientError && error.message === ClientResponse.USER_NOT_FOUND) {

@@ -21,7 +21,6 @@ import { AgeRestriction } from "domain/enums/game/AgeRestriction";
 import { PackageUploadStatus } from "domain/enums/package/PackageUploadStatus";
 import { Permissions } from "domain/enums/Permissions";
 import { type PackageDTO } from "domain/types/dto/package/PackageDTO";
-import { UserCacheStore } from "infrastructure/cache/UserCacheStore";
 import { File } from "infrastructure/database/models/File";
 import { Package } from "infrastructure/database/models/package/Package";
 import { User } from "infrastructure/database/models/User";
@@ -225,7 +224,6 @@ describe("Package upload state", () => {
       (await permissions.findOneBy({ name: Permissions.EDIT_PACKAGE })) ??
       (await permissions.save({ name: Permissions.EDIT_PACKAGE }));
     await userRepo.save({ ...other.user, permissions: [editPackage] });
-    await container.resolve(UserCacheStore).delete(other.user.id);
 
     const confirmed = await http.get(path).set("Cookie", other.cookie).expect(200);
     expect(confirmed.body.status).toBe("ready");
