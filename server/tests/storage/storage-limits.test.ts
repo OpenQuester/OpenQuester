@@ -823,6 +823,66 @@ describe("Storage limits", () => {
     }
   );
 
+  it("accepts only a stored avatar within both image and account budgets", async () => {
+    const { user, cookie } = await testUtils.createAndLoginUser(`avatar_verify_${Date.now()}`);
+    const filename = md5(220);
+    const previous = md5(221);
+    const storage = container.resolve(S3ObjectStorage);
+    let size: number | undefined;
+    jest.spyOn(storage, "headObject").mockImplementation(async (_bucket, key) => {
+      if (key.endsWith(previous)) return { size: 75 };
+      return size === undefined ? null : { size };
+    });
+    const remove = jest.spyOn(storage, "deleteObjects").mockResolvedValue({ errors: [] });
+    for (const name of [previous, filename]) {
+      await http
+        .post("/v1/files/" + name)
+        .set("Cookie", cookie)
+        .expect(200);
+    }
+    const select = (avatar: string) => http.patch("/v1/me").set("Cookie", cookie).send({ avatar });
+    await select(previous).expect(200);
+    const current = async () => {
+      const owner = await userRepo.findOneOrFail({
+        where: { id: user.id },
+        relations: { avatar: true }
+      });
+      const usages = await dataSource.getRepository(FileUsage).find({
+        where: { user: { id: user.id } },
+        relations: { file: true }
+      });
+      expect(usages.map((usage) => usage.file.filename)).toEqual([owner.avatar?.filename]);
+      return owner.avatar?.filename;
+    };
+    await select(filename).expect(400);
+    expect(await current()).toBe(previous);
+    size = 0;
+    await select(filename).expect(400);
+    jest.mocked(storage.headObject).mockRejectedValueOnce(new Error("unavailable"));
+    await select(filename).expect(503);
+    expect(await current()).toBe(previous);
+    size = 3_001;
+    await container.resolve(StorageCleanupService).recordVerifiedSizes(new Map([[filename, size]]));
+    await select(filename).expect(413);
+    expect(await current()).toBe(previous);
+    size = 2500;
+    await limitRepo.update({ group: StorageGroup.USER }, { user_quota_bytes: 2_000 });
+    await select(filename).expect(413);
+    expect(await current()).toBe(previous);
+    expect(remove).not.toHaveBeenCalled();
+    size = 2_000;
+    await select(filename).expect(200);
+    expect(await current()).toBe(filename);
+    expect(remove).toHaveBeenCalledWith("test-bucket", ["a/aa/" + previous]);
+    size = 3_001;
+    await select(filename).expect(413);
+    const unchanged = await http.get("/v1/me/storage").set("Cookie", cookie).expect(200);
+    expect(unchanged.body.usedBytes).toBe(2_000);
+    size = undefined;
+    await select(filename).expect(400);
+    expect(await current()).toBe(filename);
+  });
+
   it("detaches only the caller's avatar and cleans the last unreferenced copy", async () => {
     const first = await testUtils.createAndLoginUser(`avatar_first_${Date.now()}`);
     const second = await testUtils.createAndLoginUser(`avatar_second_${Date.now()}`);
