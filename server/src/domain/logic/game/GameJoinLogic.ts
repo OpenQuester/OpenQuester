@@ -70,19 +70,7 @@ export class GameJoinLogic {
       }
     }
 
-    // The showman can close the game to newcomers, or open it to spectators only
-    const joinMode = game.gameState.joinMode ?? GameJoinMode.OPEN;
-    if (!existingPlayer && joinMode === GameJoinMode.CLOSED) {
-      throw new ClientError(ClientResponse.GAME_JOIN_CLOSED);
-    }
-
-    if (
-      joinMode === GameJoinMode.SPECTATORS_ONLY &&
-      role !== PlayerRole.SPECTATOR &&
-      (!existingPlayer || existingPlayer.role === PlayerRole.SPECTATOR)
-    ) {
-      throw new ClientError(ClientResponse.GAME_JOIN_SPECTATORS_ONLY);
-    }
+    this.validateRoleAdmission(game, existingPlayer, role);
 
     // Prevent joining as PLAYER during final round unless reconnecting as existing player.
     // This ensures final round scoring integrity - only players who participated
@@ -108,6 +96,27 @@ export class GameJoinLogic {
     const showmanAndTaken = role === PlayerRole.SHOWMAN && !!showman;
     if (showmanAndTaken && existingPlayer?.meta.id !== showman.meta.id) {
       throw new ClientError(ClientResponse.SHOWMAN_IS_TAKEN);
+    }
+  }
+
+  /** Direct joins and self-service role changes share the same admission rules. */
+  public static validateRoleAdmission(
+    game: Game,
+    existingPlayer: Player | null,
+    role: PlayerRole
+  ): void {
+    const { joinMode } = game.gameState;
+    if (joinMode === GameJoinMode.CLOSED && !existingPlayer) {
+      throw new ClientError(ClientResponse.GAME_JOIN_CLOSED);
+    }
+
+    const needsAdmission = !existingPlayer || existingPlayer.role === PlayerRole.SPECTATOR;
+    if (
+      joinMode === GameJoinMode.SPECTATORS_ONLY &&
+      needsAdmission &&
+      role !== PlayerRole.SPECTATOR
+    ) {
+      throw new ClientError(ClientResponse.GAME_JOIN_SPECTATORS_ONLY);
     }
   }
 

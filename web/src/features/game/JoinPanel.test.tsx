@@ -31,17 +31,47 @@ function privateGame(players: GameListItem["players"], hostId = 1): GameListItem
   } as unknown as GameListItem;
 }
 
-function renderPanel(game: GameListItem) {
+function renderPanel(game: GameListItem, onRetry?: () => void) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   client.setQueryData(["me"], me);
   const onJoin = vi.fn();
   render(
     <QueryClientProvider client={client}>
-      <JoinPanel gameId="ABCD" game={game} loading={false} onJoin={onJoin} />
+      <JoinPanel gameId="ABCD" game={game} loading={false} onJoin={onJoin} onRetry={onRetry} />
     </QueryClientProvider>,
   );
   return onJoin;
 }
+
+describe("Spectators-only admission", () => {
+  it("lets a spectator refresh admission without submitting a join request", async () => {
+    const refresh = vi.fn();
+    const onJoin = renderPanel({ ...privateGame([]), joinMode: "spectators_only" }, refresh);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Check for seats" }));
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(onJoin).not.toHaveBeenCalled();
+  });
+
+  it("offers a newcomer only the spectator role even with free seats", async () => {
+    const onJoin = renderPanel({
+      ...privateGame([]),
+      isPrivate: false,
+      joinMode: "spectators_only",
+    });
+    expect(screen.queryByRole("button", { name: "Join as player" })).toBeNull();
+    expect(screen.getByText(/Only spectators can join/i)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Spectate" }));
+    expect(onJoin).toHaveBeenCalledWith(expect.objectContaining({ role: "spectator" }));
+  });
+
+  it("keeps player re-entry available", () => {
+    const game = privateGame([
+      { id: me.id, role: "player", slot: 0, status: "disconnected" } as never,
+    ]);
+    renderPanel({ ...game, joinMode: "spectators_only" });
+    expect(screen.getByRole("button", { name: "Join as player" })).toBeEnabled();
+  });
+});
 
 describe("JoinPanel password", () => {
   it("asks a newcomer for the private game's password", async () => {
