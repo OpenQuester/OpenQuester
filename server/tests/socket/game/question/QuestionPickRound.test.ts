@@ -85,35 +85,36 @@ describe("Picking from the current round", () => {
       ).toBe(true);
     }));
 
-  it("discards stale questions and cached rounds when replacing the game package", async () => {
-    const store = container.resolve(PackageStore);
-    const key = store.getPackageKey("SWAP");
-    const redis = container.resolve(RedisRepository);
-    await redis.hset(key, {
-      "q:999": "{}",
-      "q:999:theme": "{}",
-      "round:9": "{}",
-      "roundState:9": "{}"
-    });
-    const pack = new PackageUtils().createTestPackageData({ id: 1, username: "owner" }, false);
-    pack.rounds = pack.rounds.slice(0, 1);
-    const theme = pack.rounds[0].themes[0];
-    theme.id = 10;
-    theme.questions = theme.questions.map((question, index) => ({ ...question, id: index + 1 }));
-    await store.storePackage("SWAP", pack);
-    expect(await store.getQuestionWithTheme("SWAP", 999)).toBeNull();
-    expect(await store.getRound("SWAP", 9)).toBeNull();
-    expect(await store.getQuestionWithTheme("SWAP", 1)).toMatchObject({
-      question: { id: 1 },
-      theme: { id: 10 }
-    });
-    expect(await redis.hmget(key, ["q:999", "q:999:theme", "round:9", "roundState:9"])).toEqual([
-      null,
-      null,
-      null,
-      null
-    ]);
-    const expiry = await redis.multi().ttl(key).exec();
-    expect(expiry?.[0][1]).toBeGreaterThan(0);
-  });
+  it("discards stale questions and cached rounds when replacing the game package", () =>
+    suite.scenario(async () => {
+      const store = container.resolve(PackageStore);
+      const key = store.getPackageKey("SWAP");
+      const redis = container.resolve(RedisRepository);
+      await redis.hset(key, {
+        "q:999": "{}",
+        "q:999:theme": "{}",
+        "round:9": "{}",
+        "roundState:9": "{}"
+      });
+      const pack = new PackageUtils().createTestPackageData({ id: 1, username: "owner" }, false);
+      pack.rounds = pack.rounds.slice(0, 1);
+      const theme = pack.rounds[0].themes[0];
+      theme.id = 10;
+      theme.questions = theme.questions.map((question, index) => ({ ...question, id: index + 1 }));
+      await store.storePackage("SWAP", pack);
+      expect(await store.getQuestionWithTheme("SWAP", 999)).toBeNull();
+      expect(await store.getRound("SWAP", 9)).toBeNull();
+      expect(await store.getQuestionWithTheme("SWAP", 1)).toMatchObject({
+        question: { id: 1 },
+        theme: { id: 10 }
+      });
+      expect(await redis.hmget(key, ["q:999", "q:999:theme", "round:9", "roundState:9"])).toEqual([
+        null,
+        null,
+        null,
+        null
+      ]);
+      const expiry = await redis.multi().ttl(key).exec();
+      expect(expiry?.[0][1]).toBeGreaterThan(0);
+    }));
 });
