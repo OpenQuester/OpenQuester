@@ -8,7 +8,7 @@ export function useDiscordCallback() {
   const { code, error } = useSearch({ from: "/shell/auth/discord" });
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [failed, setFailed] = useState<string | null>(error ?? null);
+  const [failed, setFailed] = useState(Boolean(error));
   const started = useRef(false);
 
   useEffect(() => {
@@ -26,7 +26,7 @@ export function useDiscordCallback() {
         await qc.invalidateQueries({ queryKey: meKey });
         await navigate({ to, replace: true });
       })
-      .catch((e: unknown) => setFailed(e instanceof Error ? e.message : String(e)));
+      .catch(() => setFailed(true));
   }, [code, navigate, qc]);
 
   return failed;

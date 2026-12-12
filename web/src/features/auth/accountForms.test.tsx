@@ -160,13 +160,19 @@ describe("Discord callback lifetime", () => {
     );
     expect(finish).toHaveBeenCalledOnce();
   });
-  it("keeps an exchange failure visible without navigation", async () => {
+  it("does not echo a provider error from the callback URL", async () => {
+    routeSearch.error = "private-provider-detail";
+    setup(<DiscordCallbackPage />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Discord sign-in didn't finish.");
+    expect(document.body).not.toHaveTextContent("private-provider-detail");
+    expect(finish).not.toHaveBeenCalled();
+  });
+  it("keeps an exchange failure visible without its raw error or navigation", async () => {
     routeSearch.code = "failed-code";
     finish.mockRejectedValue(new Error("discord_token_failed"));
     setup(<DiscordCallbackPage />);
-    await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent("discord_token_failed"),
-    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("Discord sign-in didn't finish.");
+    expect(document.body).not.toHaveTextContent("discord_token_failed");
     expect(navigate).not.toHaveBeenCalled();
     expect(finish).toHaveBeenCalledOnce();
   });
