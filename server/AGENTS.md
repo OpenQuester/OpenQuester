@@ -155,6 +155,9 @@ Error hierarchy:
   failures.
 - `ServerError` — internal/server-side, logged.
 - `ErrorController.resolveError(...)` centralizes resolution.
+- Register server translations in `SUPPORTED_LANGUAGES` in `TranslateService.ts` and ship the
+  corresponding JSON in `storage/language/`. Only startup reads catalog files. Request headers
+  select among the installed languages.
 
 Throw typed errors from services/repositories/use cases. Let `asyncHandler` + `errorMiddleware` +
 `ErrorController` handle REST responses. Socket dispatchers should emit resolved client errors to
