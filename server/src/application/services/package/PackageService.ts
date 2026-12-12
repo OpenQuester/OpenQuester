@@ -29,7 +29,6 @@ import { StorageCleanupService } from "application/services/storage/StorageClean
 import { StorageQuotaService } from "application/services/storage/StorageQuotaService";
 import { StorageRepository } from "infrastructure/database/repositories/StorageRepository";
 import { PackageUploadService } from "application/services/package/PackageUploadService";
-import { PackageUploadStatus } from "domain/enums/package/PackageUploadStatus";
 import { type PackageUploadStateDTO } from "domain/types/dto/package/PackageUploadStateDTO";
 import { type PackageUploadBody } from "domain/types/dto/package/PackageUploadBody";
 import { type EditablePackage } from "application/types/package/EditablePackage";
@@ -59,16 +58,6 @@ export class PackageService {
     relations?: string[]
   ): Promise<PackageDTO> {
     const pack = await this.getPackageRaw(packId, select, relations ?? PACKAGE_DETAILED_RELATIONS);
-    if (pack.upload_status === PackageUploadStatus.UPLOADING) {
-      // Uploaders that never report back would otherwise look
-      // unfinished until the background check; ask storage while someone looks.
-      try {
-        pack.upload_status = (await this.packageUploadService.refresh(pack.id)).status;
-      } catch {
-        // Keep the stored status.
-      }
-    }
-
     return pack.toDTO(this.fileUrlBuilder, {
       fetchIds: true,
       includeAuthoringMetadata: true
@@ -200,7 +189,7 @@ export class PackageService {
   }
 
   /**
-   * Which media files of a package storage still lacks, with fresh upload
+   * Which media files are still unconfirmed, with fresh upload
    * links for them, so its author (or an EDIT_PACKAGE user) can finish an
    * interrupted upload. Checking also marks the package ready once complete.
    */
@@ -208,9 +197,9 @@ export class PackageService {
     sessionUserId: number | undefined,
     packageId: number
   ): Promise<PackageUploadStateDTO> {
-    await this.assertCanEditPackage(sessionUserId, packageId);
+    const { pack } = await this.getEditablePackage(sessionUserId, packageId);
 
-    return this.packageUploadService.getState(packageId);
+    return this.packageUploadService.getState(pack);
   }
 
   /**
@@ -225,7 +214,11 @@ export class PackageService {
     const user = await this.userSessionService.getValidatedSessionUser({
       sessionUserId
     });
-    const packageEntity = await this.getPackageRaw(packageId, ["id"], ["author"]);
+    const packageEntity = await this.getPackageRaw(
+      packageId,
+      ["id", "upload_status", "upload_started_at"],
+      ["author"]
+    );
     const isAuthor = packageEntity.author?.id === user.id;
     if (!isAuthor && !this.userSessionService.userHasPermission(user, Permissions.EDIT_PACKAGE)) {
       throw new ClientError(ClientResponse.NO_PERMISSION, HttpStatus.FORBIDDEN);

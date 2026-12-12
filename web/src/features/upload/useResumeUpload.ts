@@ -1,21 +1,19 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ApiError } from "@/api/client";
 import { useMe } from "@/features/auth/useMe";
 import { usePackage } from "@/features/packages/usePackages";
-import { loadStash } from "./stash";
+import { clearStash, loadStash } from "./stash";
+import { uploadError } from "./uploadError";
 import {
   getUploadState,
   resumeFromFile,
   resumeUpload,
-  RESUME_OTHER_SOURCE,
   type UploadProgress,
   type UploadResult,
 } from "./upload";
 import { PackageImportCancelledError } from "./htmlRemoval";
 import { useHtmlRemovalConfirmation } from "./HtmlRemovalDialog";
-import { COMPATIBILITY_NEEDS_REPAIR } from "./siqCompatibility";
 import { useUploadWarning } from "./useUploadWarning";
 
 type Run =
@@ -28,10 +26,28 @@ export function useResumeUpload(id: number) {
   const me = useMe();
   const qc = useQueryClient();
   const pkg = usePackage(id);
+  const [run, setRun] = useState<Run>({ kind: "idle" });
+
+  function invalidatePackage() {
+    void qc.invalidateQueries({ queryKey: ["package", id], refetchType: "none" });
+    void qc.invalidateQueries({ queryKey: ["packages"] });
+    void qc.invalidateQueries({ queryKey: ["me", "storage"] });
+    void qc.invalidateQueries({ queryKey: ["upload-stash", id] });
+  }
+
   const state = useQuery({
     queryKey: ["package-upload", id],
     enabled: me.data != null,
-    queryFn: () => getUploadState(id),
+    refetchOnWindowFocus: run.kind === "idle",
+    refetchOnReconnect: run.kind === "idle",
+    queryFn: async ({ signal }) => {
+      const progress = await getUploadState(id, signal);
+      if (progress.status === "ready" && !signal.aborted) {
+        await clearStash(id);
+        invalidatePackage();
+      }
+      return progress;
+    },
     retry: false,
   });
   const missing = state.data?.missing ?? [];
@@ -41,7 +57,6 @@ export function useResumeUpload(id: number) {
     queryFn: () => loadStash(id, missing),
   });
   const confirmation = useHtmlRemovalConfirmation();
-  const [run, setRun] = useState<Run>({ kind: "idle" });
 
   useUploadWarning(run.kind === "uploading");
 
@@ -50,37 +65,20 @@ export function useResumeUpload(id: number) {
   async function finish(job: Promise<UploadResult & { unmatched: string[] }>) {
     try {
       const result = await job;
-      qc.setQueryData(["package-upload", id], result.state ?? undefined);
-      void qc.invalidateQueries({ queryKey: ["package-upload", id] });
-      void qc.invalidateQueries({ queryKey: ["upload-stash", id] });
-      void qc.invalidateQueries({ queryKey: ["package", id] });
-      void qc.invalidateQueries({ queryKey: ["packages"] });
-      void qc.invalidateQueries({ queryKey: ["me", "storage"] });
-      setRun({
-        kind: "idle",
-        error:
-          result.state?.status === "ready"
-            ? undefined
-            : result.unmatched.length > 0
-              ? t("resume.notInFile", { count: result.unmatched.length })
-              : result.failed.length > 0
-                ? t("upload.partial", { count: result.failed.length })
-                : undefined,
-      });
+      // The job already checked storage. Refetching here would start another retry cycle.
+      if (result.state) qc.setQueryData(["package-upload", id], result.state);
+      else void qc.invalidateQueries({ queryKey: ["package-upload", id], refetchType: "none" });
+      invalidatePackage();
+      let error = result.confirmationError;
+      if (!error && result.state?.status !== "ready") {
+        if (result.unmatched.length)
+          error = t("resume.notInFile", { count: result.unmatched.length });
+        else if (result.failed.length) error = t("upload.partial", { count: result.failed.length });
+        else if (!result.state) error = t("upload.confirmationPending");
+      }
+      setRun({ kind: "idle", error });
     } catch (err) {
-      setRun({
-        kind: "idle",
-        error:
-          err instanceof ApiError && err.status === 0
-            ? t("upload.networkError")
-            : err instanceof Error
-              ? err.message === RESUME_OTHER_SOURCE
-                ? t("upload.readErrors.otherSource")
-                : err.message === COMPATIBILITY_NEEDS_REPAIR
-                  ? t("upload.errors.compatibilityNeedsRepair")
-                  : err.message
-              : String(err),
-      });
+      setRun({ kind: "idle", error: uploadError(err, t, "resume") });
     }
   }
 
@@ -121,6 +119,10 @@ export function useResumeUpload(id: number) {
     stash,
     run,
     pick,
+    check: () => {
+      setRun({ kind: "idle" });
+      return state.refetch();
+    },
     uploadStashed: () => finish(resumeUpload(id, stash.data ?? new Map(), onProgress)),
   };
 }

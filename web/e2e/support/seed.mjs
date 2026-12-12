@@ -3,6 +3,7 @@
 //   node e2e/support/seed.mjs http://localhost:53000
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
 
@@ -157,20 +158,9 @@ export async function seedPackage(base, title = "Demo: every question type") {
     body: JSON.stringify({ content: demoPackage(title, md5) }),
   });
   if (!res.ok) throw new Error(`package upload failed: ${res.status} ${await res.text()}`);
-  const { id, uploadLinks } = await res.json();
-  for (const [name, url] of Object.entries(uploadLinks)) {
-    if (name !== md5) continue;
-    const put = await fetch(url, {
-      method: "PUT",
-      headers: {
-        "content-md5": createHash("md5").update(png).digest("base64"),
-        "content-type": "image/png",
-      },
-      body: png,
-    });
-    if (!put.ok) throw new Error(`media upload failed: ${put.status} ${await put.text()}`);
-  }
-  return { id, title };
+  return finishPackage(base, cookie, title, await res.json(), {
+    [md5]: { body: png, type: "image/png" },
+  });
 }
 
 /** A wide board: 6 themes with 10 questions each, like many SIGame packages. */
@@ -216,9 +206,9 @@ export async function seedBigPackage(base, title = "Big board") {
     }),
   });
   if (!res.ok) throw new Error(`big package upload failed: ${res.status} ${await res.text()}`);
-  const { id, uploadLinks } = await res.json();
-  await uploadFiles(uploadLinks, { [brokenMd5]: { body: broken, type: "image/png" } });
-  return { id, title };
+  return finishPackage(base, cookie, title, await res.json(), {
+    [brokenMd5]: { body: broken, type: "image/png" },
+  });
 }
 
 /** "Everyone answers" questions plus an ordinary automatic number question. */
@@ -302,20 +292,43 @@ export async function seedAllPlayPackage(base, title = "Everyone answers") {
   return { id, title };
 }
 
-/** Uploads each file the server asks for; `files` maps md5 to body and type. */
-async function uploadFiles(uploadLinks, files) {
+/** Upload the media and confirm readiness before a game can use the fixture. */
+async function finishPackage(base, cookie, title, { id, uploadLinks }, files) {
   for (const [name, url] of Object.entries(uploadLinks)) {
     const file = files[name];
-    if (!file) continue;
+    if (!file) throw new Error(`Missing seed media: ${name}`);
     const put = await fetch(url, {
       method: "PUT",
       headers: {
         "content-md5": createHash("md5").update(file.body).digest("base64"),
+        "if-none-match": "*",
         "content-type": file.type,
       },
       body: file.body,
     });
-    if (!put.ok) throw new Error(`media upload failed: ${put.status} ${await put.text()}`);
+    if (!put.ok && put.status !== 412)
+      throw new Error(`media upload failed: ${put.status} ${await put.text()}`);
+  }
+  await confirmSeedUpload(async () => {
+    const res = await fetch(`${base}/v1/packages/${id}/upload`, { headers: { cookie } });
+    return { status: res.status, body: await res.text() };
+  });
+  return { id, title };
+}
+
+/** Cron can already hold the lease while a fixture is confirming its last PUT. */
+export async function confirmSeedUpload(read) {
+  for (let attempt = 0; ; attempt++) {
+    const { status, body } = await read();
+    if (attempt < 2 && (status === 429 || status === 503)) {
+      await delay(2000);
+      continue;
+    }
+    if (status !== 200) throw new Error(`Seed upload check failed: HTTP ${status} ${body}`);
+    const state = JSON.parse(body);
+    if (state.status !== "ready")
+      throw new Error(`Seed package ${state.id} still has unconfirmed files: ${state.missing}`);
+    return;
   }
 }
 
@@ -408,9 +421,7 @@ export async function seedMediaPackage(base, title = "Media check") {
     }),
   });
   if (!res.ok) throw new Error(`media package upload failed: ${res.status} ${await res.text()}`);
-  const { id, uploadLinks } = await res.json();
-  await uploadFiles(uploadLinks, files);
-  return { id, title };
+  return finishPackage(base, cookie, title, await res.json(), files);
 }
 
 // Run directly (node e2e/support/seed.mjs …); a file URL compares on every OS

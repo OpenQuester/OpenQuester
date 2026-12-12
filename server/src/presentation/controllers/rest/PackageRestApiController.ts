@@ -1,6 +1,7 @@
 import { Router, type Express, type Request, type Response } from "express";
 
 import { PackageService } from "application/services/package/PackageService";
+import { PackageUploadCheckDeferredError } from "domain/errors/PackageUploadCheckDeferredError";
 import { ClientResponse } from "domain/enums/ClientResponse";
 import { HttpStatus } from "domain/enums/HttpStatus";
 import { ClientError } from "domain/errors/ClientError";
@@ -82,16 +83,25 @@ export class PackageRestApiController {
     return res.status(HttpStatus.OK).send(data);
   };
 
-  /** Media files still missing from storage, with fresh links (author or EDIT_PACKAGE). */
+  /** Unconfirmed media with fresh links for the author or an editor. */
   private getUploadState = async (req: Request, res: Response) => {
     const { packageId } = new RequestDataValidator<PackageInputDTO>(
       { packageId: Number(req.params.id) },
       packIdScheme()
     ).validate();
 
-    const data = await this.packageService.getUploadStateForSession(req.session.userId, packageId);
-
-    return res.status(HttpStatus.OK).send(data);
+    try {
+      const data = await this.packageService.getUploadStateForSession(
+        req.session.userId,
+        packageId
+      );
+      return res.status(HttpStatus.OK).send(data);
+    } catch (error) {
+      if (error instanceof PackageUploadCheckDeferredError) {
+        res.set("Retry-After", String(PackageUploadCheckDeferredError.retryAfterSeconds));
+      }
+      throw error;
+    }
   };
 
   private listPackages = async (req: Request, res: Response) => {

@@ -12,12 +12,16 @@ export function ResumeUploadProgress({
   error,
   onFile,
   onUploadStashed,
+  onCheck,
+  checking,
 }: {
   state: UploadState;
   stashed: number;
   error?: string;
   onFile: (file: File) => void;
   onUploadStashed: () => void;
+  onCheck: () => void;
+  checking: boolean;
 }) {
   const { t } = useTranslation();
   return (
@@ -25,7 +29,9 @@ export function ResumeUploadProgress({
       <Card>
         <div className="flex flex-col gap-3">
           <p className="m-0 text-lg font-semibold" data-testid="resume-summary">
-            {t("upload.unfinished", { uploaded: s.uploadedFiles, total: s.totalFiles })}
+            {s.unchecked?.length
+              ? t("upload.confirmationPending")
+              : t("upload.unfinished", { uploaded: s.uploadedFiles, total: s.totalFiles })}
           </p>
           <div
             role="progressbar"
@@ -41,6 +47,9 @@ export function ResumeUploadProgress({
             />
           </div>
           <p className="m-0 text-soft">{t("upload.unfinishedHelp")}</p>
+          <Button className="sm:self-start" onClick={onCheck} disabled={checking}>
+            {t(checking ? "upload.checking" : "upload.checkAgain")}
+          </Button>
         </div>
       </Card>
       {error && (
@@ -48,7 +57,7 @@ export function ResumeUploadProgress({
           {error}
         </p>
       )}
-      {stashed > 0 && (
+      {!checking && stashed > 0 && (
         <Card tone="raised" data-testid="resume-stash">
           <div className="flex flex-col gap-3">
             <p className="m-0 text-soft">
@@ -68,7 +77,7 @@ export function ResumeUploadProgress({
           </div>
         </Card>
       )}
-      {stashed < s.missing.length && (
+      {!checking && stashed < s.missing.length && (
         <div className="flex flex-col gap-3" data-testid="resume-pick">
           <p className="m-0 text-soft">{t("resume.pickHelp")}</p>
           <PackageImportDropZone onFile={onFile} />

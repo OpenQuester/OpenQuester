@@ -142,7 +142,7 @@ export class StorageRepository {
     }
   }
 
-  /** Sizes read from a bucket listing; rows already correct are left alone. */
+  /** Sizes confirmed by HEAD or a bucket listing. Rows already correct are left alone. */
   public async setVerifiedSizes(sizes: Map<string, number>): Promise<void> {
     if (sizes.size === 0) {
       return;

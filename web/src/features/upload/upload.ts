@@ -14,7 +14,7 @@ import { assertOqContentLimits, parseOq } from "./oq";
 import { parseSiq, scanSiqContentLimits } from "./siq";
 import type { OptimizeProgress } from "./optimize/index";
 import { clearStash, loadStash, stashFiles, unstashFile } from "./stash";
-import type { MediaFile, ParsedPackage, UploadQuestion } from "./types";
+import type { MediaFile, ParsedPackage, UploadContent, UploadQuestion } from "./types";
 import { answerFormat } from "@/game/answerFormat";
 import { withPointImageDimensions } from "./pointImageDimensions";
 import { withFinalMediaDurations } from "./finalMediaDuration";
@@ -131,7 +131,7 @@ export interface UploadProgress {
   files: FileProgress[];
 }
 
-/** GET /v1/packages/{id}/upload: which files storage still lacks. */
+/** Server-confirmed progress, including files that still need verification. */
 export type UploadState = components["schemas"]["PackageUploadProgress"];
 
 export interface UploadResult {
@@ -142,6 +142,8 @@ export interface UploadResult {
   savings?: { before: number; after: number };
   /** What the server confirmed after the upload; null when it couldn't be asked. */
   state: UploadState | null;
+  /** A measured storage limit can reject the upload after its package has been saved. */
+  confirmationError?: string;
 }
 
 export interface PendingFile {
@@ -151,6 +153,37 @@ export interface PendingFile {
 
 const PARALLEL = 3;
 const DUPLICATES_PAGE_SIZE = 5;
+const MAX_PACKAGE_MEDIA_FILES = 1000;
+const UPLOAD_CHECK_RETRIES = 2;
+const UPLOAD_CHECK_FALLBACK_SECONDS = 2;
+
+export class PackageMediaLimitError extends Error {
+  readonly max = MAX_PACKAGE_MEDIA_FILES;
+
+  constructor(readonly actual: number) {
+    super("Package references too many media files");
+  }
+}
+
+function assertPackageMediaLimit(content: UploadContent): void {
+  const names = new Set<string>();
+  if (content.logo?.file.md5) names.add(content.logo.file.md5);
+
+  for (const round of content.rounds) {
+    for (const theme of round.themes) {
+      for (const question of theme.questions) {
+        for (const { file } of [
+          ...(question.questionFiles ?? []),
+          ...(question.answerFiles ?? []),
+          ...(question.answers ?? []),
+        ]) {
+          if (file?.md5) names.add(file.md5);
+        }
+      }
+    }
+  }
+  if (names.size > MAX_PACKAGE_MEDIA_FILES) throw new PackageMediaLimitError(names.size);
+}
 
 const idle = (phase: UploadProgress["phase"]): UploadProgress => ({
   phase,
@@ -187,8 +220,22 @@ export async function findDuplicates(hash: string, offset = 0) {
   return res.data;
 }
 
-export function getUploadState(id: number): Promise<UploadState> {
-  return unwrap(api.GET("/v1/packages/{id}/upload", { params: { path: { id } } }));
+export async function getUploadState(id: number, signal?: AbortSignal): Promise<UploadState> {
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
+    const result = await api.GET("/v1/packages/{id}/upload", { params: { path: { id } }, signal });
+    const { response } = result;
+    if (attempt === UPLOAD_CHECK_RETRIES || (response.status !== 429 && response.status !== 503)) {
+      return unwrap(Promise.resolve(result));
+    }
+    const retryAfter = response.headers.get("Retry-After");
+    // Only retry short delta-seconds automatically. Other directives need a manual retry.
+    if (retryAfter !== null && (!/^\d+$/.test(retryAfter) || Number(retryAfter) > 5)) {
+      return unwrap(Promise.resolve(result));
+    }
+    const seconds = retryAfter === null ? UPLOAD_CHECK_FALLBACK_SECONDS : Number(retryAfter);
+    if (seconds > 0) await new Promise<void>((resolve) => setTimeout(resolve, seconds * 1000));
+  }
 }
 
 /**
@@ -240,6 +287,7 @@ async function uploadPreparedPackage(
   sourceHash?: string | null,
   savings?: UploadResult["savings"],
 ): Promise<UploadResult> {
+  assertPackageMediaLimit(parsed.content);
   parsed = await withPointImageDimensions(parsed);
   parsed = await withFinalMediaDurations(parsed);
   onProgress(idle("creating"));
@@ -286,7 +334,7 @@ async function uploadPreparedPackage(
     pending.map((p) => p.file),
   );
   const failed = await uploadMedia(res.id, pending, onProgress);
-  return { id: res.id, failed, savings, state: await confirm(res.id, onProgress) };
+  return { id: res.id, failed, savings, ...(await confirm(res.id, onProgress)) };
 }
 
 /**
@@ -300,6 +348,15 @@ export async function resumeUpload(
 ): Promise<UploadResult & { unmatched: string[] }> {
   onProgress(idle("checking"));
   const state = await getUploadState(id);
+  return resumeWithState(state, files, onProgress);
+}
+
+async function resumeWithState(
+  state: UploadState,
+  files: Map<string, MediaFile>,
+  onProgress: (p: UploadProgress) => void,
+): Promise<UploadResult & { unmatched: string[] }> {
+  const id = state.id;
   if (state.status === "ready") {
     await clearStash(id);
     return { id, failed: [], state, unmatched: [] };
@@ -310,10 +367,11 @@ export async function resumeUpload(
     const file = files.get(md5);
     const url = state.uploadLinks[md5];
     if (file && url && file.bytes.byteLength > 0) pending.push({ url, file });
-    else unmatched.push(md5);
+    else if (!state.unchecked?.includes(md5)) unmatched.push(md5);
   }
+  if (!pending.length) return { id, failed: [], state, unmatched };
   const failed = await uploadMedia(id, pending, onProgress);
-  return { id, failed, state: await confirm(id, onProgress), unmatched };
+  return { id, failed, unmatched, ...(await confirm(id, onProgress)) };
 }
 
 /**
@@ -334,9 +392,12 @@ export async function resumeFromFile(
   assertPlayableCompatibility(parsed.content, parsed.warnings);
   onProgress(idle("checking"));
   const state = await getUploadState(id);
-  const covered = (files: Map<string, MediaFile>) => state.missing.every((m) => files.has(m));
+  // An incomplete check is not evidence that the stored encoding needs replacing.
+  const unchecked = new Set(state.unchecked);
+  const covered = (files: Map<string, MediaFile>) =>
+    state.missing.every((m) => files.has(m) || unchecked.has(m));
   const files = new Map([...(await loadStash(id, state.missing)), ...parsed.files]);
-  if (state.status === "ready" || covered(files)) return resumeUpload(id, files, onProgress);
+  if (state.status === "ready" || covered(files)) return resumeWithState(state, files, onProgress);
 
   let source = parsed;
   if (parsed.files.size > 0) {
@@ -345,7 +406,7 @@ export async function resumeFromFile(
       await optimizePackage(parsed, (p) => onProgress({ ...idle("optimizing"), optimize: p }))
     ).parsed;
     for (const [md5, f] of source.files) files.set(md5, f);
-    if (covered(files)) return resumeUpload(id, files, onProgress);
+    if (covered(files)) return resumeWithState(state, files, onProgress);
   }
 
   // Saving again replaces the whole package: only from the file it came from
@@ -364,12 +425,20 @@ export async function resumeFromFile(
 async function confirm(
   id: number,
   onProgress: (p: UploadProgress) => void,
-): Promise<UploadState | null> {
+): Promise<Pick<UploadResult, "state" | "confirmationError">> {
   onProgress(idle("checking"));
-  const state = await getUploadState(id).catch(() => null);
-  if (state?.status === "ready") await clearStash(id);
-  onProgress(idle("done"));
-  return state;
+  try {
+    const state = await getUploadState(id);
+    if (state.status === "ready") await clearStash(id);
+    return { state };
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 413 || error.status === 507)) {
+      return { state: null, confirmationError: error.message };
+    }
+    return { state: null };
+  } finally {
+    onProgress(idle("done"));
+  }
 }
 
 async function uploadMedia(

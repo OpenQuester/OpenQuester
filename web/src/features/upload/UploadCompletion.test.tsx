@@ -325,14 +325,65 @@ it.each([
   client.clear();
 });
 
+it("retries finishing the selected upload without creating a copy", async () => {
+  const pkg = emptyPackage("Earlier upload");
+  pkg.rounds = [{ ...newRound("Round"), themes: [newTheme("Theme", [newQuestion(100)])] }];
+  readFile.mockResolvedValue({
+    format: "oq",
+    content: toUpload(pkg),
+    files: new Map(),
+    warnings: [],
+  });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  client.setQueryData(["me"], { id: 1, username: "Author", isGuest: false });
+  client.setQueryData(["auth-settings"], { oauthProviders: [] });
+  const earlier = {
+    id: 7,
+    title: pkg.title,
+    author: { id: 1 },
+    createdAt: "2026-11-10",
+    uploadStatus: "uploading",
+  };
+  fetchMock
+    .mockResolvedValueOnce(Response.json({ data: [earlier], pageInfo: { total: 1 } }))
+    .mockResolvedValueOnce(
+      Response.json({ error: "Busy" }, { status: 429, headers: { "Retry-After": "30" } }),
+    )
+    .mockResolvedValueOnce(Response.json({ id: 7, status: "ready", missing: [], uploadLinks: {} }));
+  const { container } = render(
+    <QueryClientProvider client={client}>
+      <UploadPackagePage />
+    </QueryClientProvider>,
+  );
+  const user = userEvent.setup();
+  await user.upload(
+    container.querySelector<HTMLInputElement>("input[type=file]")!,
+    new File(["archive"], "quiz.oq"),
+  );
+  await user.click(await screen.findByRole("button", { name: "Finish this upload" }));
+  await user.click(await screen.findByRole("button", { name: "Try again" }));
+  expect(await screen.findByTestId("upload-done")).toBeVisible();
+  expect(fetchMock.mock.calls.map(([input]) => (input as Request).method)).toEqual([
+    "GET",
+    "GET",
+    "GET",
+  ]);
+  expect((fetchMock.mock.calls[2]![0] as Request).url).toMatch(/\/v1\/packages\/7\/upload$/);
+  client.clear();
+});
+
 it.each([
-  ["upload", false],
-  ["upload", true],
-  ["publish", false],
-  ["publish", true],
+  ["upload", false, undefined],
+  ["upload", true, undefined],
+  ["publish", false, undefined],
+  ["publish", true, undefined],
+  ["upload", false, 413],
+  ["publish", false, 507],
 ] as const)(
-  "keeps %s resumable unless the final server status is ready (%s)",
-  async (surface, ready) => {
+  "keeps %s resumable unless the final server status is ready (%s), quota status %s",
+  async (surface, ready, quotaStatus) => {
     const md5 = "a".repeat(32);
     const question = newQuestion(100, {
       text: "Q?",
@@ -379,7 +430,10 @@ it.each([
               missing: [],
               uploadLinks: {},
             })
-          : json({ error: "status unavailable" }, 503);
+          : json(
+              { error: quotaStatus ? "Storage limit exceeded" : "status unavailable" },
+              quotaStatus ?? 500,
+            );
       throw new Error(`unexpected request ${request.method} ${url}`);
     });
     const client = new QueryClient({
@@ -434,9 +488,18 @@ it.each([
         ? screen.queryByRole("link", { name: "Finish later" })
         : document.querySelector('a[href="/packages/7/upload"]');
     expect(Boolean(resume)).toBe(!ready);
-    if (!ready && surface === "upload") expect(resume).toHaveAttribute("href", "/packages/mine");
-    if (surface === "publish")
+    if (quotaStatus) expect(screen.getByRole("alert")).toHaveTextContent("Storage limit exceeded");
+    if (!ready && surface === "upload" && !quotaStatus) {
+      expect(resume).toHaveAttribute("href", "/packages/mine");
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Its upload status could not be confirmed",
+      );
+      expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+    }
+    if (surface === "publish") {
+      expect(Boolean(screen.queryByText("Package uploaded"))).toBe(ready);
       expect(Boolean(document.querySelector('a[href="/games/new"]'))).toBe(ready);
+    }
     expect(
       fetchMock.mock.calls.some(([input]) =>
         (input as Request).url.endsWith("/v1/packages/7/upload"),

@@ -2,6 +2,7 @@ import { AgeRestriction } from "domain/enums/game/AgeRestriction";
 import { GameActionType } from "domain/enums/GameActionType";
 import { SocketGameContextService } from "application/services/socket/SocketGameContextService";
 import { HttpStatus } from "domain/enums/HttpStatus";
+import { PackageUploadStatus } from "domain/enums/package/PackageUploadStatus";
 import { SocketIOEvents, SocketIOGameEvents } from "domain/enums/SocketIOEvents";
 import { GameCreateDTO } from "domain/types/dto/game/GameCreateDTO";
 import { ButtonPressMode } from "domain/enums/game/GameSettings";
@@ -163,10 +164,16 @@ export class SocketGameTestLobbyUtils {
       const createdPackage = packageRes.body;
       const packageId = createdPackage.id;
 
-      // Tests have no real storage: count the shared test picture as stored, so
-      // the package becomes playable the way a finished upload does
+      // The fixture supplies the stored bytes; the author confirms them through the API.
       if (includeMediaQuestionFiles) {
         await this.markTestMediaStored(userRepo);
+        const confirmation = await this.userUtils.httpClient
+          .get(`/v1/packages/${packageId}/upload`)
+          .set("Cookie", cookie)
+          .expect(HttpStatus.OK);
+        if (confirmation.body.status !== PackageUploadStatus.READY) {
+          throw new Error(`Test package ${packageId} still has unconfirmed media`);
+        }
       }
 
       // Create game data
