@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, afterEach, describe, expect, it } from "@jest/globals";
 import { type Express } from "express";
 import { createHttpTestClient, type HttpTestClient } from "tests/e2e/harness/HttpTestClient";
+import { container } from "tsyringe";
+import { UserRepository } from "infrastructure/database/repositories/UserRepository";
 import { Repository } from "typeorm";
 
 import { UpdateUserInputDTO } from "application/types/user/UpdateUserInputDTO";
@@ -8,6 +10,10 @@ import { HttpStatus } from "domain/enums/HttpStatus";
 import { SocketIOUserEvents } from "domain/enums/SocketIOEvents";
 import { PlayerRole } from "domain/types/game/PlayerRole";
 import { UserChangeBroadcastData } from "domain/types/socket/events/SocketEventInterfaces";
+import { FileSource } from "domain/enums/file/FileSource";
+import { Permissions } from "domain/enums/Permissions";
+import { File } from "infrastructure/database/models/File";
+import { Permission } from "infrastructure/database/models/Permission";
 import { User } from "infrastructure/database/models/User";
 import { SocketGameTestSuite } from "tests/socket/game/utils/SocketGameTestSuite";
 import { SocketGameTestUtils } from "tests/socket/game/utils/SocketIOGameTestUtils";
@@ -37,30 +43,65 @@ describe("User Notification Rooms Tests", () => {
   });
 
   describe("User Change Notifications During Gameplay", () => {
-    it("should notify other players when a player updates themself (/v1/me)", () =>
+    it("shares only public profile fields with an earlier player and a late guest spectator", () =>
       suite.scenario(async (scenario) => {
-        const setup = await utils.setupGameTestEnvironment(userRepo, app, 2, 0);
-        const { showmanSocket, playerSockets, playerUsers } = setup;
-
+        const { gameId, showmanSocket, playerSockets, playerUsers } =
+          await utils.setupGameTestEnvironment(userRepo, app, 2, 0);
+        const owner = playerUsers[1];
+        const guest = await http
+          .post("/v1/auth/guest")
+          .send({ username: "Guest observer" })
+          .expect(200);
+        expect(guest.body.isGuest).toBe(true);
+        const { socket: spectator } = await utils.createSocketForExistingUser(app, guest.body.id);
+        await utils.joinSpecificGame(spectator, gameId, PlayerRole.SPECTATOR);
         await utils.startGame(showmanSocket);
 
-        const userChangePromise = scenario.waitForEvent(
-          playerSockets[0],
-          SocketIOUserEvents.USER_CHANGE
+        const avatar = await suite.dataSource.getRepository(File).save({
+          filename: "123456789abcdef0123456789abcdef0",
+          path: "",
+          source: FileSource.S3,
+          created_at: new Date()
+        });
+        const roles = suite.dataSource.getRepository(Permission);
+        const name = Permissions.GET_ANOTHER_USER;
+        const permission = (await roles.findOneBy({ name })) ?? (await roles.save({ name }));
+        await container.resolve(UserRepository).save(
+          userRepo.create({
+            id: owner.id,
+            discord_id: "123456789012345678",
+            birthday: new Date(1998, 2, 20),
+            avatar,
+            permissions: [permission]
+          })
         );
-
-        const updateData: UpdateUserInputDTO = { username: "updatedself" };
-        const { cookie: player2Cookie } = await utils.loginExistingUser(app, playerUsers[1].id);
-
-        await http
+        const { cookie } = await utils.loginExistingUser(app, owner.id);
+        const updates = [playerSockets[0], spectator].map((socket) =>
+          scenario.waitForEvent(socket, SocketIOUserEvents.USER_CHANGE)
+        );
+        const response = await http
           .patch("/v1/me")
-          .set("Cookie", player2Cookie[0])
-          .send(updateData)
+          .set("Cookie", cookie[0])
+          .send({ username: "updatedself", name: "Public name" })
           .expect(HttpStatus.OK);
+        expect(response.body).toMatchObject({
+          email: owner.email,
+          birthday: expect.stringContaining("1998-03-20"),
+          discordId: "123456789012345678",
+          permissions: [expect.objectContaining({ name })],
+          avatar: expect.stringContaining(avatar.filename)
+        });
 
-        const receivedEvent = await userChangePromise;
-        expect(receivedEvent.userData.username).toBe("updatedself");
-        expect(receivedEvent.userData.id).toBe(playerUsers[1].id);
+        for (const event of await Promise.all(updates)) {
+          expect(event).toStrictEqual({
+            userData: {
+              id: owner.id,
+              username: "updatedself",
+              name: "Public name",
+              avatar: response.body.avatar
+            }
+          });
+        }
       }));
 
     it("should not notify players in a different game when a user updates themself", () =>
@@ -207,8 +248,12 @@ describe("User Notification Rooms Tests", () => {
 
         const receivedEvent = await userChangePromise;
 
-        expect(receivedEvent.userData.username).toBe("originalplayerupdated");
-        expect(receivedEvent.userData.id).toBe(playerUsers[0].id);
+        expect(receivedEvent.userData).toStrictEqual({
+          id: playerUsers[0].id,
+          username: "originalplayerupdated",
+          name: null,
+          avatar: null
+        });
         await utils.disconnectAndCleanup(newPlayerSocket);
       }));
   });
