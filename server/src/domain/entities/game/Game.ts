@@ -206,8 +206,10 @@ export class Game {
     return this._gameState;
   }
 
-  public set gameState(gameState: GameStateDTO) {
-    this._gameState = gameState;
+  /** A fresh board or package must keep the room's current admission policy. */
+  public resetGameState(next: GameStateDTO): void {
+    const { password, joinMode } = this._gameState;
+    this._gameState = { ...next, password, joinMode };
     this._mediaEligiblePlayerIds = null;
   }
 

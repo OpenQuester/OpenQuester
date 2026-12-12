@@ -147,10 +147,7 @@ export class GameService {
       // Store package in Redis
       await this.packageStore.storePackage(game.id, packageDTO);
 
-      // Reinitialize game state but preserve password
-      const nextInitialGameState = GameStateMapper.initGameState();
-      nextInitialGameState.password = game.gameState.password;
-      game.gameState = nextInitialGameState;
+      game.resetGameState(GameStateMapper.initGameState());
     }
 
     await this.gameRepository.updateGameWithIndexes(game, previousIndexData);

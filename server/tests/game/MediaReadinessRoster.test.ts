@@ -27,7 +27,7 @@ describe("media readiness roster", () => {
     restored.resetToChoosingState();
     expect(restored.getMediaEligiblePlayerIds()).toBeNull();
     restored.captureQuestionEligiblePlayers();
-    restored.gameState = { ...restored.gameState };
+    restored.resetGameState(restored.gameState);
     expect(restored.getMediaEligiblePlayerIds()).toBeNull();
   });
 
