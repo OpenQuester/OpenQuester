@@ -632,6 +632,10 @@ describe("Storage limits", () => {
       [filename]: 100
     });
     expect(first.status).toBe(200);
+    await http
+      .delete("/v1/files/" + filename)
+      .set("Cookie", owner.cookie)
+      .expect(400);
     const content = packageWith(other.user, [alias, filename]);
     const picture = { md5: alias, type: PackageFileType.IMAGE };
     content.logo = { file: picture };
@@ -769,6 +773,38 @@ describe("Storage limits", () => {
         }
         expect(deleteObjects).not.toHaveBeenCalled();
 
+        if (!legacy) {
+          // The package has dropped its reference. A different account can still use this image.
+          const response = await http
+            .post("/v1/auth/guest")
+            .send({ username: "Viewer" })
+            .expect(200);
+          const guest = { user: response.body, cookie: response.headers["set-cookie"] };
+          const filename = filenames[0];
+          const storage = container.resolve(S3ObjectStorage);
+          jest.spyOn(storage, "headObject").mockResolvedValue({ size: 100 });
+          const direct = jest.spyOn(storage, "deleteObject").mockResolvedValue(undefined);
+          await http
+            .patch("/v1/me")
+            .set("Cookie", guest.cookie)
+            .send({ avatar: filename })
+            .expect(200);
+          await http
+            .delete("/v1/files/" + filename)
+            .set("Cookie", guest.cookie)
+            .expect(204);
+          const detached = await userRepo.findOneOrFail({
+            where: { id: guest.user.id },
+            relations: { avatar: true }
+          });
+          expect(detached.avatar).toBeNull();
+          expect(
+            await dataSource.getRepository(FileUsage).countBy({ user: { id: guest.user.id } })
+          ).toBe(0);
+          expect(await fileRepo.countBy({ filename })).toBe(1);
+          expect(direct).not.toHaveBeenCalled();
+          expect(deleteObjects).not.toHaveBeenCalled();
+        }
         // Once the last game snapshot is gone, deferred cleanup can delete every kind of media.
         await packageStore.deletePackage("EDIT");
         expect(await container.resolve(StorageCleanupService).removeIfUnused(filenames)).toEqual(
@@ -786,6 +822,51 @@ describe("Storage limits", () => {
       }
     }
   );
+
+  it("detaches only the caller's avatar and cleans the last unreferenced copy", async () => {
+    const first = await testUtils.createAndLoginUser(`avatar_first_${Date.now()}`);
+    const second = await testUtils.createAndLoginUser(`avatar_second_${Date.now()}`);
+    const filename = md5(211);
+    const storage = container.resolve(S3ObjectStorage);
+    jest.spyOn(storage, "headObject").mockResolvedValue({ size: 100 });
+    const direct = jest.spyOn(storage, "deleteObject").mockResolvedValue(undefined);
+    const remove = jest.spyOn(storage, "deleteObjects").mockResolvedValue({ errors: [] });
+    await fileRepo.insert({
+      filename,
+      path: "a/aa/",
+      created_at: new Date(),
+      source: FileSource.S3
+    });
+    const url = "/v1/files/" + filename.toUpperCase() + ".png";
+    for (const account of [first, second]) {
+      await http
+        .patch("/v1/me")
+        .set("Cookie", account.cookie)
+        .send({ avatar: filename })
+        .expect(200);
+    }
+    const avatar = async (id: User["id"]) =>
+      (
+        await userRepo.findOneOrFail({
+          where: { id },
+          relations: { avatar: true }
+        })
+      ).avatar?.filename;
+    await http.delete(url).expect(401);
+    await http.delete(url).set("Cookie", first.cookie).expect(204, "");
+    expect(await avatar(first.user.id)).toBeUndefined();
+    expect(await avatar(second.user.id)).toBe(filename);
+    expect(await dataSource.getRepository(FileUsage).count()).toBe(1);
+    await http.delete(url).set("Cookie", first.cookie).expect(403);
+    expect(remove).not.toHaveBeenCalled();
+    // A legacy avatar can have a direct reference without usage metadata.
+    await dataSource.getRepository(FileUsage).delete({ user: { id: second.user.id } });
+    await http.delete(url).set("Cookie", second.cookie).expect(204);
+    expect(await avatar(second.user.id)).toBeUndefined();
+    expect(await fileRepo.countBy({ filename })).toBe(0);
+    expect(remove).toHaveBeenCalledWith("test-bucket", ["a/aa/" + filename]);
+    expect(direct).not.toHaveBeenCalled();
+  });
 
   it("deleting a package drops only its ownership and retains shared files and legacy avatars", async () => {
     const { user, cookie } = await testUtils.createAndLoginUser(`delete_shared_${Date.now()}`);

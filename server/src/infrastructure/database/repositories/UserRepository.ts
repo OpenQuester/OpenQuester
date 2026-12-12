@@ -1,5 +1,5 @@
 import { inject, singleton } from "tsyringe";
-import { FindOptionsWhere, In, type Repository } from "typeorm";
+import { FindOptionsWhere, In, IsNull, type Repository } from "typeorm";
 
 import { DI_TOKENS } from "shared/di/tokens";
 import { ClientResponse } from "domain/enums/ClientResponse";
@@ -11,6 +11,7 @@ import { userId } from "domain/types/ids";
 import { PaginationOrder } from "domain/types/pagination/PaginationOpts";
 import { UserPaginationOpts } from "domain/types/pagination/user/UserPaginationOpts";
 import { SelectOptions } from "domain/types/SelectOptions";
+import { FileUsage } from "infrastructure/database/models/FileUsage";
 import { Permission } from "infrastructure/database/models/Permission";
 import { User } from "infrastructure/database/models/User";
 import { QueryBuilder } from "infrastructure/database/QueryBuilder";
@@ -546,6 +547,29 @@ export class UserRepository {
     });
 
     return updateResult;
+  }
+
+  /** A stale removal request must never detach a replacement or another user's usage. */
+  public async clearAvatar(id: userId, fileId: number): Promise<boolean> {
+    const detached = await this.repository.manager.transaction(async (manager) => {
+      const result = await manager.update(
+        User,
+        { id, avatar: { id: fileId } },
+        {
+          avatar: null,
+          updated_at: new Date()
+        }
+      );
+      if (!result.affected) return false;
+      await manager.delete(FileUsage, {
+        file: { id: fileId },
+        user: { id },
+        package: IsNull()
+      });
+      return true;
+    });
+    if (detached) await this.cache.delete(id);
+    return detached;
   }
 
   public async restore(userId: userId) {
