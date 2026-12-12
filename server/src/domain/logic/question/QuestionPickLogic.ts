@@ -39,13 +39,13 @@ export class QuestionPickLogic {
       theme: PackageThemeDTO;
     } | null
   ): QuestionPickValidationResult {
-    if (!questionData) {
+    const question = questionData?.question;
+    const theme = questionData?.theme;
+    if (question?.id == null || theme?.id == null) {
       throw new ClientError(ClientResponse.QUESTION_NOT_FOUND);
     }
 
-    const { question, theme } = questionData;
-
-    if (GameQuestionMapper.isQuestionPlayed(game, question.id!, theme.id!)) {
+    if (GameQuestionMapper.isQuestionPlayed(game, question.id, theme.id)) {
       throw new ClientError(ClientResponse.QUESTION_ALREADY_PLAYED);
     }
 
@@ -60,12 +60,12 @@ export class QuestionPickLogic {
     question: PackageQuestionDTO,
     themeId: number
   ): void {
-    // For normal questions, set currentQuestion immediately
+    const currentQuestion = GameQuestionMapper.mapToSimpleQuestion(question);
+    GameQuestionMapper.setQuestionPlayed(game, question.id!, themeId);
     game.gameState.answerShowData = null;
     game.gameState.submittedAnswer = null;
     game.gameState.submittedChoiceOrder = null;
-    game.gameState.currentQuestion = GameQuestionMapper.mapToSimpleQuestion(question);
-    GameQuestionMapper.setQuestionPlayed(game, question.id!, themeId);
+    game.gameState.currentQuestion = currentQuestion;
   }
 
   /**
@@ -90,9 +90,9 @@ export class QuestionPickLogic {
 
   /** Mark a special question as played on the board. */
   public static markQuestionPlayed(game: Game, questionId: number, themeId: number): void {
+    GameQuestionMapper.setQuestionPlayed(game, questionId, themeId);
     game.gameState.submittedAnswer = null;
     game.gameState.submittedChoiceOrder = null;
-    GameQuestionMapper.setQuestionPlayed(game, questionId, themeId);
   }
 
   /**
