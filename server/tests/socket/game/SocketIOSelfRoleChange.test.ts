@@ -2,13 +2,16 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "@jest/glob
 import { type Express } from "express";
 import { Repository } from "typeorm";
 
+import { GameActionType } from "domain/enums/GameActionType";
 import { SocketIOEvents, SocketIOGameEvents } from "domain/enums/SocketIOEvents";
 import { PlayerDTO } from "domain/types/dto/game/player/PlayerDTO";
+import { GameJoinMode } from "domain/types/dto/game/state/GameStateDTO";
 import { PlayerRole } from "domain/types/game/PlayerRole";
 import { PlayerRoleChangeBroadcastData } from "domain/types/socket/events/SocketEventInterfaces";
 import { User } from "infrastructure/database/models/User";
 import { SocketGameTestUtils } from "tests/socket/game/utils/SocketIOGameTestUtils";
 import { SocketGameTestSuite } from "tests/socket/game/utils/SocketGameTestSuite";
+import { TEST_TIMEOUTS } from "tests/utils/TestTimeouts";
 
 describe("Socket IO Self Role Change", () => {
   let suite: SocketGameTestSuite;
@@ -32,6 +35,70 @@ describe("Socket IO Self Role Change", () => {
   });
 
   describe("Self Role Changes in Lobby", () => {
+    it.each([PlayerRole.PLAYER, PlayerRole.SHOWMAN])(
+      "denies a new spectator the vacant %s role in a spectators-only room",
+      (newRole) =>
+        suite.scenario(async (scenario) => {
+          const { gameId, showmanSocket, playerSockets } = await utils.setupGameTestEnvironment(
+            userRepo,
+            app,
+            1,
+            0
+          );
+          const mode = SocketIOGameEvents.GAME_JOIN_MODE_CHANGE;
+          await scenario.emitAndWaitForEvent(showmanSocket, mode, () =>
+            scenario.actor(showmanSocket).emit(mode, { joinMode: GameJoinMode.SPECTATORS_ONLY })
+          );
+          const { socket, user } = await utils.createGameClient(app, userRepo);
+          await utils.joinSpecificGameWithData(socket, gameId, PlayerRole.SPECTATOR);
+          const becomeShowman = newRole === PlayerRole.SHOWMAN;
+          if (becomeShowman) {
+            await utils.leaveGame(showmanSocket);
+          }
+
+          const mark = scenario.mark();
+          const event = SocketIOGameEvents.PLAYER_ROLE_CHANGE;
+          const submitted = utils.waitForSubmittedActions(
+            gameId,
+            1,
+            GameActionType.PLAYER_ROLE_CHANGE
+          );
+          const denied = scenario.waitForEvent<{ message: string }>(socket, SocketIOEvents.ERROR);
+          scenario
+            .actor(socket)
+            .emit(event, becomeShowman ? { playerId: user.id, newRole } : { newRole });
+          const [error] = await Promise.all([denied, submitted]);
+          expect(error.message).toContain("spectators only");
+          await scenario.assert.waitForActionsComplete({ gameId });
+          await scenario.assert.noInboundMany({
+            actors: [scenario.actor(socket), scenario.actor(playerSockets[0])],
+            event,
+            afterSequence: mark,
+            durationMs: TEST_TIMEOUTS.SOCKET_NO_EVENT_WAIT_MS
+          });
+          const game = await utils.getGameFromGameService(gameId);
+          expect(game.getPlayer(user.id, { fetchDisconnected: false })).toMatchObject({
+            role: PlayerRole.SPECTATOR,
+            gameSlot: null
+          });
+
+          if (!becomeShowman) {
+            const assigned = scenario.waitForEvent<PlayerRoleChangeBroadcastData>(socket, event);
+            scenario.actor(showmanSocket).emit(event, { playerId: user.id, newRole });
+            expect(await assigned).toMatchObject({ playerId: user.id, newRole });
+            await utils.leaveGame(socket);
+            const returned = await utils.joinSpecificGameWithData(
+              socket,
+              gameId,
+              PlayerRole.PLAYER
+            );
+            expect(returned.players.find((p) => p.meta.id === user.id)?.role).toBe(
+              PlayerRole.PLAYER
+            );
+          }
+        })
+    );
+
     it("should allow player to change to spectator", async () => {
       await suite.scenario(async (scenario) => {
         const setup = await utils.setupGameTestEnvironment(userRepo, app, 2, 0);

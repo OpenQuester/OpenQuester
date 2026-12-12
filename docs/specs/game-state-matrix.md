@@ -479,8 +479,11 @@ When changing gameplay state, make sure:
   on an open question the player may buzz again. Each ruling can be reverted
   only once, including a give-up ruling during the answer reveal.
 - **Who can join** (`game-join-mode-change`: open / spectators only / closed): blocks
-  newcomers; people already in the game can always come back. Shown in the
-  game list as `joinMode`. Both this mode and the room password survive manual
+  newcomers in closed rooms. In spectators-only rooms newcomers and existing
+  spectators can only watch, even when a player or showman seat is free.
+  This applies to both joining and changing one's own role. Established players
+  can rejoin and the showman can explicitly assign a player role. The game list
+  exposes `joinMode`. Both this mode and the room password survive manual
   and all-ready starts, round changes and pre-start package replacement.
   When a private room has lost its password, new arrivals are denied until
   the host sets one. The creator and returning members retain their password

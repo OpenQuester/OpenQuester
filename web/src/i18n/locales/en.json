@@ -246,6 +246,7 @@
     "signOutFailed": "Couldn't sign out. Check your connection and try again."
   },
   "join": {
+    "checkSeats": "Check for seats",
     "notFound": "Game not found",
     "notFoundHelp": "There's no open game with code {{code}}. It may have ended, or the code has a typo.",
     "finished": "Finished",
@@ -329,6 +330,7 @@
     "watchInstead": "Become a spectator",
     "youreWatching": "You're watching",
     "spectatorHelp": "Take a free seat to play. You can switch back any time before the game starts.",
+    "spectatorsOnly": "Only spectators can join. The showman can assign you a seat or open the room to players.",
     "noSeats": "All seats are taken. A seat may free up before the start.",
     "takeSeat": "Take a seat",
     "startTitle": "Start the game",
