@@ -1,7 +1,7 @@
 import { Router, type Express, type Request, type Response } from "express";
 
 import { PackageService } from "application/services/package/PackageService";
-import { UPLOAD_CHECK_RETRY_SECONDS } from "application/services/package/PackageUploadRefreshGate";
+import { PackageUploadCheckDeferredError } from "domain/errors/PackageUploadCheckDeferredError";
 import { ClientResponse } from "domain/enums/ClientResponse";
 import { HttpStatus } from "domain/enums/HttpStatus";
 import { ClientError } from "domain/errors/ClientError";
@@ -83,7 +83,7 @@ export class PackageRestApiController {
     return res.status(HttpStatus.OK).send(data);
   };
 
-  /** Media files still missing from storage, with fresh links (author or EDIT_PACKAGE). */
+  /** Unconfirmed media with fresh links for the author or an editor. */
   private getUploadState = async (req: Request, res: Response) => {
     const { packageId } = new RequestDataValidator<PackageInputDTO>(
       { packageId: Number(req.params.id) },
@@ -91,12 +91,14 @@ export class PackageRestApiController {
     ).validate();
 
     try {
-      const data = await this.packageService.getUploadStateForSession(req.session.userId, packageId);
+      const data = await this.packageService.getUploadStateForSession(
+        req.session.userId,
+        packageId
+      );
       return res.status(HttpStatus.OK).send(data);
     } catch (error) {
-      if (error instanceof ClientError &&
-        (error.code === HttpStatus.TOO_MANY_REQUESTS || error.code === HttpStatus.SERVICE_UNAVAILABLE)) {
-        res.set("Retry-After", String(UPLOAD_CHECK_RETRY_SECONDS));
+      if (error instanceof PackageUploadCheckDeferredError) {
+        res.set("Retry-After", String(PackageUploadCheckDeferredError.retryAfterSeconds));
       }
       throw error;
     }

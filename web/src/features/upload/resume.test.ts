@@ -168,6 +168,21 @@ describe("resuming an upload from a picked file", () => {
     expect(optimizePackage).toHaveBeenCalledOnce();
   });
 
+  it("does not replace a package just because storage could not check a file", async () => {
+    const parsed: ParsedPackage = {
+      format: "oq",
+      content: { title: "Quiz", rounds: [], ageRestriction: "NONE", tags: [] },
+      files: new Map(),
+      warnings: [],
+    };
+    const state = { id: 7, status: "uploading", missing: ["a"], unchecked: ["a"], uploadLinks: {} };
+    fetchMock.mockResolvedValueOnce(json(state)).mockResolvedValueOnce(json({ data: [{ id: 7 }] }));
+    const result = await resumeFromFile(7, parsed, () => {});
+    expect(result.state).toEqual(state);
+    expect(result.unmatched).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses to replace the package from a different file", async () => {
     fetchMock.mockImplementation(async (input) => {
       const url = String(input instanceof Request ? input.url : input);

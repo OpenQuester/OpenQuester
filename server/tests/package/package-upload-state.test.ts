@@ -28,6 +28,7 @@ import { User } from "infrastructure/database/models/User";
 import { Permission } from "infrastructure/database/models/Permission";
 import { S3ObjectStorage } from "infrastructure/storage/S3ObjectStorage";
 import { PackageRepository } from "infrastructure/database/repositories/PackageRepository";
+import { StorageRepository } from "infrastructure/database/repositories/StorageRepository";
 import { DI_TOKENS } from "shared/di/tokens";
 import { type ILogger } from "shared/logging/ILogger";
 import { createHttpTestClient, type HttpTestClient } from "tests/e2e/harness/HttpTestClient";
@@ -133,6 +134,7 @@ describe("Package upload state", () => {
     stored.add(files[0]);
     const half = await http.get(`/v1/packages/${id}/upload`).set("Cookie", cookie);
     expect(half.status).toBe(200);
+    expect(half.body.unchecked).toBeUndefined();
     expect(half.body).toMatchObject({
       id,
       status: "uploading",
@@ -148,6 +150,30 @@ describe("Package upload state", () => {
     expect(deferred.status).toBe(429);
     expect(deferred.headers["retry-after"]).toBe("2");
     expect(head).not.toHaveBeenCalled();
+  });
+
+  it("signs one link per storage key and checks the same key for legacy filenames", async () => {
+    const { user, cookie } = await testUtils.createAndLoginUser(`upload_key_${Date.now()}`);
+    const hash = md5(42);
+    const filename = `${hash.toUpperCase()}.png`;
+    const storage = container.resolve(S3ObjectStorage);
+    const sign = jest.spyOn(storage, "generatePresignedUrl");
+    const created = await http
+      .post("/v1/packages")
+      .set("Cookie", cookie)
+      .send({ content: packageWith(user, [filename, filename, hash]) })
+      .expect(200);
+    expect(sign).toHaveBeenCalledTimes(1);
+    expect(sign.mock.calls[0][0].key).toBe(`b/bb/${hash}`);
+
+    const state = await http
+      .get(`/v1/packages/${created.body.id}/upload`)
+      .set("Cookie", cookie)
+      .expect(200);
+    expect(state.body).toMatchObject({ totalFiles: 1, uploadedFiles: 0, missing: [hash] });
+    expect(Object.keys(state.body.uploadLinks)).toEqual([hash]);
+    expect(storage.headObject).toHaveBeenCalledTimes(1);
+    expect(sign.mock.calls[1][0].key).toBe(jest.mocked(storage.headObject).mock.calls[0][1]);
   });
 
   it("reads the saved status until the author confirms the uploaded file", async () => {
@@ -269,8 +295,12 @@ describe("Package upload state", () => {
       .send({ content: packageWith(user, [md5(9)]) });
     const head = jest.mocked(container.resolve(S3ObjectStorage).headObject);
     head.mockClear();
-    jest.spyOn(container.resolve(RedisService), "eval").mockRejectedValueOnce(new Error("Redis unavailable"));
-    const unavailable = await http.get(`/v1/packages/${created.body.id}/upload`).set("Cookie", cookie);
+    jest
+      .spyOn(container.resolve(RedisService), "eval")
+      .mockRejectedValueOnce(new Error("Redis unavailable"));
+    const unavailable = await http
+      .get(`/v1/packages/${created.body.id}/upload`)
+      .set("Cookie", cookie);
     expect(unavailable.status).toBe(503);
     expect(unavailable.headers["retry-after"]).toBe("2");
     expect(head).not.toHaveBeenCalled();
@@ -300,24 +330,72 @@ describe("Package upload state", () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ status: "uploading", uploadedFiles: 0 });
     expect(new Set(res.body.missing)).toEqual(new Set(files));
+    expect(new Set(res.body.unchecked)).toEqual(new Set(files));
     expect(head).toHaveBeenCalledTimes(4);
     expect(head.mock.calls.every(([, , signal]) => signal === check.signal)).toBe(true);
   });
 
+  it("saves confirmed sizes in one batch and distinguishes missing from unchecked files", async () => {
+    const { user, cookie } = await testUtils.createAndLoginUser(`upload_partial_${Date.now()}`);
+    const files = [31, 32, 33, 34, 35].map(md5);
+    const alias = `${files[0].toUpperCase()}.png`;
+    const created = await http
+      .post("/v1/packages")
+      .set("Cookie", cookie)
+      .send({ content: packageWith(user, [...files, alias]) })
+      .expect(200);
+    const sizes = new Map([
+      [files[0], 0],
+      [files[1], 100],
+      [files[2], 200]
+    ]);
+    const save = jest.spyOn(container.resolve(StorageRepository), "setVerifiedSizes");
+    jest
+      .mocked(container.resolve(S3ObjectStorage).headObject)
+      .mockImplementation(async (_, key) => {
+        if (key.endsWith(files[4])) {
+          throw new Error("storage unavailable");
+        }
+        const size = sizes.get(key.split("/").pop()!);
+        return size === undefined ? null : { size };
+      });
+
+    const result = await http
+      .get(`/v1/packages/${created.body.id}/upload`)
+      .set("Cookie", cookie)
+      .expect(200);
+    expect(result.body).toMatchObject({
+      status: "uploading",
+      totalFiles: 5,
+      uploadedFiles: 3,
+      unchecked: [files[4]]
+    });
+    expect(new Set(result.body.missing)).toEqual(new Set(files.slice(3)));
+    const persisted = new Map(sizes).set(alias, 0);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith(persisted);
+    expect(await container.resolve(StorageRepository).getSizes([...files, alias], true)).toEqual(
+      persisted
+    );
+  });
+
   it("limits distinct media names on both create and replacement", async () => {
     const { user, cookie } = await testUtils.createAndLoginUser(`upload_cap_${Date.now()}`);
-    const created = await http.post("/v1/packages").set("Cookie", cookie)
+    const created = await http
+      .post("/v1/packages")
+      .set("Cookie", cookie)
       .send({ content: packageWith(user, []) });
     expect(created.status).toBe(200);
     const content = packageWith(user, [md5(1)]);
     const template = content.rounds[0].themes[0].questions[0];
     const file = template.questionFiles![0];
     const mediaName = (n: number) => n.toString(16).padStart(32, "0");
-    const media = (offset: number) => Array.from({ length: 25 }, (_, order) => ({
-      ...file,
-      order,
-      file: { ...file.file, md5: mediaName(offset + order + 1) }
-    }));
+    const media = (offset: number) =>
+      Array.from({ length: 25 }, (_, order) => ({
+        ...file,
+        order,
+        file: { ...file.file, md5: mediaName(offset + order + 1) }
+      }));
     content.rounds[0].themes[0].questions = Array.from({ length: 20 }, (_, order) => ({
       ...template,
       order,
@@ -325,21 +403,27 @@ describe("Package upload state", () => {
       answerFiles: media(order * 50 + 25)
     }));
     content.logo = { file: { ...file.file, md5: mediaName(1) } };
-    await expect(container.resolve(StorageQuotaService).assertPackageFits(user, content, undefined))
-      .resolves.toEqual(new Map());
+    await expect(
+      container.resolve(StorageQuotaService).assertPackageFits(user, content, undefined)
+    ).resolves.toEqual(new Map());
     content.logo.file.md5 = mediaName(1_001);
     const { author: _author, createdAt: _createdAt, ...packageInput } = content;
     const body = JSON.stringify({ content: packageInput });
     expect(Buffer.byteLength(body)).toBeLessThan(100 * 1024);
     const head = jest.mocked(container.resolve(S3ObjectStorage).headObject);
     head.mockClear();
-    for (const request of [http.post("/v1/packages"), http.put(`/v1/packages/${created.body.id}`)]) {
+    for (const request of [
+      http.post("/v1/packages"),
+      http.put(`/v1/packages/${created.body.id}`)
+    ]) {
       const refused = await request.set("Cookie", cookie).type("json").send(body);
       expect(refused.status).toBe(413);
       expect(refused.body.error).toContain("1001 distinct media files");
     }
     expect(await packageRepo.count()).toBe(1);
-    expect((await packageRepo.findOneByOrFail({ id: created.body.id })).upload_status).toBe("ready");
+    expect((await packageRepo.findOneByOrFail({ id: created.body.id })).upload_status).toBe(
+      "ready"
+    );
     expect(head).not.toHaveBeenCalled();
   });
 
@@ -424,17 +508,18 @@ describe("Package upload state", () => {
 
   it("continues background checks from the last attempted package", async () => {
     const uploads = container.resolve(PackageUploadService);
-    const list = jest.spyOn(uploads, "getUploadingSince")
+    const list = jest
+      .spyOn(uploads, "getUploadingSince")
       .mockResolvedValueOnce([41, 42])
       .mockResolvedValueOnce([43])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([41]);
-    const refresh = jest.spyOn(uploads, "refresh").mockResolvedValue({
-      status: PackageUploadStatus.UPLOADING, files: [], pending: new Set(), startedAt: null
-    });
+    const refresh = jest.spyOn(uploads, "refresh").mockResolvedValue(PackageUploadStatus.UPLOADING);
     const job = new PackageUploadCheckJob(
-      container.resolve<ILogger>(DI_TOKENS.Logger), uploads,
-      container.resolve(RedisService), "0 */5 * * * *"
+      container.resolve<ILogger>(DI_TOKENS.Logger),
+      uploads,
+      container.resolve(RedisService),
+      "0 */5 * * * *"
     );
     await job.execute();
     await job.execute();
@@ -474,29 +559,25 @@ describe("Package upload state", () => {
       .set("Cookie", cookie)
       .send({ content: packageWith(user, [oldFile]) });
     expect(created.status).toBe(200);
-    let replaced = false;
-    jest
-      .mocked(container.resolve(S3ObjectStorage).headObject)
-      .mockImplementation(async (_bucket, key) => {
-        if (key.endsWith(oldFile) && !replaced) {
-          replaced = true;
-          const replacement = await http
-            .put(`/v1/packages/${created.body.id}`)
-            .set("Cookie", cookie)
-            .send({ content: packageWith(user, [newFile]) });
-          expect(replacement.status).toBe(200);
-          expect(replacement.body.uploadStatus).toBe("uploading");
-          return { size: 100 };
-        }
-        return null;
-      });
+    const replace = async () =>
+      http
+        .put(`/v1/packages/${created.body.id}`)
+        .set("Cookie", cookie)
+        .send({ content: packageWith(user, [newFile]) });
+    let replacement: ReturnType<typeof replace> | undefined;
+    jest.mocked(container.resolve(S3ObjectStorage).headObject).mockImplementationOnce(async () => {
+      replacement = replace();
+      await replacement;
+      return { size: 100 };
+    });
 
     const staleCheck = await http
       .get(`/v1/packages/${created.body.id}/upload`)
       .set("Cookie", cookie);
+    // A failed assertion in a HEAD mock would be caught as a storage outage.
+    expect(await replacement).toMatchObject({ status: 200, body: { uploadStatus: "uploading" } });
     expect(staleCheck.status).toBe(429);
     expect(staleCheck.headers["retry-after"]).toBe("2");
-    expect(replaced).toBe(true);
     expect((await packageRepo.findOneByOrFail({ id: created.body.id })).upload_status).toBe(
       "uploading"
     );

@@ -131,7 +131,7 @@ export interface UploadProgress {
   files: FileProgress[];
 }
 
-/** GET /v1/packages/{id}/upload: which files storage still lacks. */
+/** Server-confirmed progress, including files that still need verification. */
 export type UploadState = components["schemas"]["PackageUploadProgress"];
 
 export interface UploadResult {
@@ -142,6 +142,8 @@ export interface UploadResult {
   savings?: { before: number; after: number };
   /** What the server confirmed after the upload; null when it couldn't be asked. */
   state: UploadState | null;
+  /** A measured storage limit can reject the upload after its package has been saved. */
+  confirmationError?: string;
 }
 
 export interface PendingFile {
@@ -227,11 +229,11 @@ export async function getUploadState(id: number, signal?: AbortSignal): Promise<
       return unwrap(Promise.resolve(result));
     }
     const retryAfter = response.headers.get("Retry-After");
-    const seconds = retryAfter === null ? UPLOAD_CHECK_FALLBACK_SECONDS : Number(retryAfter);
     // Only retry short delta-seconds automatically. Other directives need a manual retry.
-    if (!Number.isInteger(seconds) || seconds < 0 || seconds > 5) {
+    if (retryAfter !== null && (!/^\d+$/.test(retryAfter) || Number(retryAfter) > 5)) {
       return unwrap(Promise.resolve(result));
     }
+    const seconds = retryAfter === null ? UPLOAD_CHECK_FALLBACK_SECONDS : Number(retryAfter);
     if (seconds > 0) await new Promise<void>((resolve) => setTimeout(resolve, seconds * 1000));
   }
 }
@@ -332,7 +334,7 @@ async function uploadPreparedPackage(
     pending.map((p) => p.file),
   );
   const failed = await uploadMedia(res.id, pending, onProgress);
-  return { id: res.id, failed, savings, state: await confirm(res.id, onProgress) };
+  return { id: res.id, failed, savings, ...(await confirm(res.id, onProgress)) };
 }
 
 /**
@@ -365,10 +367,11 @@ async function resumeWithState(
     const file = files.get(md5);
     const url = state.uploadLinks[md5];
     if (file && url && file.bytes.byteLength > 0) pending.push({ url, file });
-    else unmatched.push(md5);
+    else if (!state.unchecked?.includes(md5)) unmatched.push(md5);
   }
+  if (!pending.length) return { id, failed: [], state, unmatched };
   const failed = await uploadMedia(id, pending, onProgress);
-  return { id, failed, state: await confirm(id, onProgress), unmatched };
+  return { id, failed, unmatched, ...(await confirm(id, onProgress)) };
 }
 
 /**
@@ -389,7 +392,10 @@ export async function resumeFromFile(
   assertPlayableCompatibility(parsed.content, parsed.warnings);
   onProgress(idle("checking"));
   const state = await getUploadState(id);
-  const covered = (files: Map<string, MediaFile>) => state.missing.every((m) => files.has(m));
+  // An incomplete check is not evidence that the stored encoding needs replacing.
+  const unchecked = new Set(state.unchecked);
+  const covered = (files: Map<string, MediaFile>) =>
+    state.missing.every((m) => files.has(m) || unchecked.has(m));
   const files = new Map([...(await loadStash(id, state.missing)), ...parsed.files]);
   if (state.status === "ready" || covered(files)) return resumeWithState(state, files, onProgress);
 
@@ -400,7 +406,7 @@ export async function resumeFromFile(
       await optimizePackage(parsed, (p) => onProgress({ ...idle("optimizing"), optimize: p }))
     ).parsed;
     for (const [md5, f] of source.files) files.set(md5, f);
-    if (covered(files)) return resumeUpload(id, files, onProgress);
+    if (covered(files)) return resumeWithState(state, files, onProgress);
   }
 
   // Saving again replaces the whole package: only from the file it came from
@@ -419,12 +425,20 @@ export async function resumeFromFile(
 async function confirm(
   id: number,
   onProgress: (p: UploadProgress) => void,
-): Promise<UploadState | null> {
+): Promise<Pick<UploadResult, "state" | "confirmationError">> {
   onProgress(idle("checking"));
-  const state = await getUploadState(id).catch(() => null);
-  if (state?.status === "ready") await clearStash(id);
-  onProgress(idle("done"));
-  return state;
+  try {
+    const state = await getUploadState(id);
+    if (state.status === "ready") await clearStash(id);
+    return { state };
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 413 || error.status === 507)) {
+      return { state: null, confirmationError: error.message };
+    }
+    return { state: null };
+  } finally {
+    onProgress(idle("done"));
+  }
 }
 
 async function uploadMedia(

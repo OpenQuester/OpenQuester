@@ -6295,6 +6295,8 @@ export interface components {
             uploadedFiles: number;
             /** @description Unconfirmed media files, including any the check could not verify before its deadline */
             missing: string[];
+            /** @description Subset of missing whose presence is unknown due to a timeout or storage error. Omitted when every check completed. */
+            unchecked?: string[];
             /** @description A fresh presigned PUT link per missing MD5 */
             uploadLinks: {
                 [key: string]: string;

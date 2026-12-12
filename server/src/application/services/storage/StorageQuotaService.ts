@@ -319,18 +319,23 @@ export class StorageQuotaService {
     }
   }
 
-  /** Reads the real size of a stored file and records it; null when it isn't stored. */
-  public async verifyFile(filename: string, signal?: AbortSignal): Promise<number | null> {
+  /** Null means storage confirmed the object is absent. A failed check rejects. */
+  public async readStoredSize(filename: string, signal?: AbortSignal): Promise<number | null> {
     const head = await this.objectStorage.headObject(
       this.s3Context.bucket,
       StorageUtils.parseFilePath(filename),
       signal
     );
-    if (head) {
-      await this.storageRepository.setVerifiedSize(filename, head.size);
+    return head?.size ?? null;
+  }
+
+  private async verifyFile(filename: string): Promise<number | null> {
+    const size = await this.readStoredSize(filename);
+    if (size !== null) {
+      await this.storageRepository.setVerifiedSize(filename, size);
     }
 
-    return head?.size ?? null;
+    return size;
   }
 
   /** Confirms a few of the user's declared sizes, so a false declaration is caught on the next upload. */

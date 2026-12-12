@@ -1,10 +1,9 @@
 import { BaseCronJob } from "application/jobs/BaseCronJob";
-import { PackageUploadService } from "application/services/package/PackageUploadService";
-import { RedisService } from "application/services/redis/RedisService";
-import { ClientError } from "domain/errors/ClientError";
-import { HttpStatus } from "domain/enums/HttpStatus";
+import type { PackageUploadService } from "application/services/package/PackageUploadService";
+import type { RedisService } from "application/services/redis/RedisService";
+import { PackageUploadCheckDeferredError } from "domain/errors/PackageUploadCheckDeferredError";
 import { PackageUploadStatus } from "domain/enums/package/PackageUploadStatus";
-import { ILogger } from "shared/logging/ILogger";
+import type { ILogger } from "shared/logging/ILogger";
 import { LogPrefix } from "shared/logging/LogPrefix";
 
 const BATCH = 50;
@@ -51,14 +50,12 @@ export class PackageUploadCheckJob extends BaseCronJob {
       lastId = id;
       checked++;
       try {
-        if ((await this.packageUploadService.refresh(id)).status === PackageUploadStatus.READY) {
+        const status = await this.packageUploadService.refresh(id);
+        if (status === PackageUploadStatus.READY) {
           ready++;
         }
       } catch (error) {
-        if (
-          error instanceof ClientError &&
-          (error.code === HttpStatus.TOO_MANY_REQUESTS || error.code === HttpStatus.SERVICE_UNAVAILABLE)
-        ) {
+        if (error instanceof PackageUploadCheckDeferredError) {
           deferred++;
           continue;
         }

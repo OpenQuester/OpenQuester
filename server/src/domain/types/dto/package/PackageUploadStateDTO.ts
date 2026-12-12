@@ -10,6 +10,8 @@ export interface PackageUploadStateDTO {
   uploadedFiles: number;
   /** Files still unconfirmed, including files the bounded check could not reach. */
   missing: string[];
+  /** Subset of missing whose presence is unknown due to a timeout or storage failure. */
+  unchecked?: string[];
   /** A fresh upload link per missing MD5. */
   uploadLinks: Record<string, string>;
 }

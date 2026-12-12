@@ -12,7 +12,7 @@ import { usePackageUpload } from "./usePackageUpload";
 
 export function UploadPackagePage() {
   const { t } = useTranslation();
-  const { confirmation, step, pick, upload, resume, edit, retry, reset } = usePackageUpload();
+  const { confirmation, step, pick, upload, edit, retry, reset } = usePackageUpload();
   return (
     <UploadPageLayout
       title={t("upload.title")}
@@ -33,7 +33,7 @@ export function UploadPackagePage() {
             parsed={step.parsed}
             name={step.name}
             onUpload={() => void upload(step.parsed, step.name)}
-            onResume={(id) => void resume(step.parsed, step.name, id)}
+            onResume={(id) => void upload(step.parsed, step.name, id)}
             onEdit={() => void edit(step.parsed, step.name)}
             editing={step.editing}
             error={step.error}
@@ -51,7 +51,7 @@ export function UploadPackagePage() {
         ) : (
           <UploadFailed
             step={step}
-            onRetry={() => void upload(step.parsed, step.name)}
+            onRetry={() => void upload(step.parsed, step.name, step.resumeId)}
             onReset={reset}
           />
         )}

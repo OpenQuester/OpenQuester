@@ -50,6 +50,7 @@ it("retries a network error and rechecks pending files without the archive", asy
       totalFiles: 1,
       uploadedFiles: 0,
       missing: ["a".repeat(32)],
+      unchecked: ["a".repeat(32)],
       uploadLinks: {},
     }),
   );
@@ -66,8 +67,11 @@ it("retries a network error and rechecks pending files without the archive", asy
     ),
   );
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByTestId("resume-summary")).toHaveTextContent("could not be confirmed");
   await userEvent.click(await screen.findByRole("button", { name: "Check upload status" }));
   expect(await screen.findByTestId("resume-done")).toBeVisible();
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(client.getQueryState(["package", 7])?.isInvalidated).toBe(true);
   expect(fetchMock.mock.calls.every(([request]) => (request as Request).method === "GET")).toBe(
     true,
   );

@@ -18,18 +18,24 @@ export function UploadPartial({
   onRetry: () => void;
 }) {
   const { t } = useTranslation();
+  let message = step.confirmationError;
+  if (!message) {
+    if (step.state && !step.state.unchecked?.length) {
+      message = t("upload.unfinished", {
+        uploaded: step.state.uploadedFiles,
+        total: step.state.totalFiles,
+      });
+    } else if (step.failed.length) {
+      message = t("upload.partial", { count: step.failed.length });
+    } else {
+      message = t("upload.confirmationPending");
+    }
+  }
   return (
     <Card data-testid="upload-partial">
       <div className="flex flex-col gap-4">
         <p role="alert" className="m-0 font-semibold text-warning">
-          {step.state
-            ? t("upload.unfinished", {
-                uploaded: step.state.uploadedFiles,
-                total: step.state.totalFiles,
-              })
-            : step.failed.length > 0
-              ? t("upload.partial", { count: step.failed.length })
-              : t("upload.confirmationPending")}
+          {message}
         </p>
         <p className="m-0 text-soft">{t("upload.unfinishedHelp")}</p>
         <div className="flex flex-wrap gap-3">

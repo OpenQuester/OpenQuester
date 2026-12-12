@@ -11680,6 +11680,13 @@
             },
             "description": "Unconfirmed media files, including any the check could not verify before its deadline"
           },
+          "unchecked": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Subset of missing whose presence is unknown due to a timeout or storage error. Omitted when every check completed."
+          },
           "uploadLinks": {
             "type": "object",
             "additionalProperties": {

@@ -2,14 +2,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
-import { ApiError } from "@/api/client";
 import type { ParsedPackage } from "./types";
-import { PointImageDimensionsError } from "./pointImageDimensions";
-import { FinalMediaDurationError } from "./finalMediaDuration";
+import { uploadError } from "./uploadError";
 import {
-  PackageMediaLimitError,
-  RESUME_OTHER_SOURCE,
   contentHash,
   resumeFromFile,
   resumeUpload,
@@ -17,11 +12,9 @@ import {
   type PendingFile,
   type UploadProgress,
   type UploadResult,
-  type UploadState,
 } from "./upload";
 import { PackageImportCancelledError } from "./htmlRemoval";
 import { useHtmlRemovalConfirmation } from "./HtmlRemovalDialog";
-import { COMPATIBILITY_NEEDS_REPAIR } from "./siqCompatibility";
 import { useUploadWarning } from "./useUploadWarning";
 
 export type UploadStep =
@@ -29,15 +22,9 @@ export type UploadStep =
   | { kind: "reading"; name: string }
   | { kind: "review"; name: string; parsed: ParsedPackage; editing?: boolean; error?: string }
   | { kind: "uploading"; parsed: ParsedPackage; progress: UploadProgress }
-  | {
-      kind: "partial";
-      parsed: ParsedPackage;
-      id: number;
-      failed: PendingFile[];
-      state: UploadState | null;
-    }
+  | ({ kind: "partial"; parsed: ParsedPackage } & UploadResult)
   | { kind: "done"; id: number; title: string; savings?: { before: number; after: number } }
-  | { kind: "failed"; parsed: ParsedPackage; name: string; error: string };
+  | { kind: "failed"; parsed: ParsedPackage; name: string; error: string; resumeId?: number };
 
 export function usePackageUpload() {
   const { t } = useTranslation();
@@ -71,7 +58,7 @@ export function usePackageUpload() {
 
   /** Done only when the server confirms every file; anything else can be resumed. */
   function finish(parsed: ParsedPackage, result: UploadResult) {
-    const { id, failed, savings, state } = result;
+    const { id, savings, state } = result;
     void qc.invalidateQueries({ queryKey: ["packages"] });
     void qc.invalidateQueries({ queryKey: ["package", id] });
     void qc.invalidateQueries({ queryKey: ["package-upload", id] });
@@ -82,31 +69,22 @@ export function usePackageUpload() {
     setStep(
       complete
         ? { kind: "done", id, title: parsed.content.title, savings }
-        : { kind: "partial", parsed, id, failed, state },
+        : { kind: "partial", parsed, ...result },
     );
   }
 
-  async function upload(parsed: ParsedPackage, name: string) {
+  async function upload(parsed: ParsedPackage, name: string, resumeId?: number) {
     const onProgress = (progress: UploadProgress) =>
       setStep({ kind: "uploading", parsed, progress });
     try {
-      finish(parsed, await uploadPackage(parsed, onProgress, undefined, contentHash(parsed)));
+      const result =
+        resumeId === undefined
+          ? await uploadPackage(parsed, onProgress, undefined, contentHash(parsed))
+          : await resumeFromFile(resumeId, parsed, onProgress);
+      finish(parsed, result);
     } catch (err) {
-      setStep({ kind: "failed", parsed, name, error: uploadError(err, t) });
-    }
-  }
-
-  /** Finishes an earlier upload of this same file instead of creating a copy. */
-  async function resume(parsed: ParsedPackage, name: string, id: number) {
-    try {
-      finish(
-        parsed,
-        await resumeFromFile(id, parsed, (progress) =>
-          setStep({ kind: "uploading", parsed, progress }),
-        ),
-      );
-    } catch (err) {
-      setStep({ kind: "failed", parsed, name, error: uploadError(err, t) });
+      const error = uploadError(err, t, resumeId === undefined ? "upload" : "resume");
+      setStep({ kind: "failed", parsed, name, resumeId, error });
     }
   }
 
@@ -122,9 +100,8 @@ export function usePackageUpload() {
   }
 
   async function retry(parsed: ParsedPackage, id: number, pending: PendingFile[]) {
-    // Fresh links from the server: the first ones may have expired.
-    const files = new Map(parsed.files);
-    for (const p of pending) files.set(p.file.md5, p.file);
+    // Only retry failed PUTs. With no failures the user is just checking status.
+    const files = new Map(pending.map(({ file }) => [file.md5, file]));
     try {
       finish(
         parsed,
@@ -132,8 +109,15 @@ export function usePackageUpload() {
           setStep({ kind: "uploading", parsed, progress }),
         ),
       );
-    } catch {
-      setStep({ kind: "partial", parsed, id, failed: pending, state: null });
+    } catch (err) {
+      setStep({
+        kind: "partial",
+        parsed,
+        id,
+        failed: pending,
+        state: null,
+        confirmationError: uploadError(err, t, "resume"),
+      });
     }
   }
 
@@ -142,30 +126,8 @@ export function usePackageUpload() {
     step,
     pick,
     upload,
-    resume,
     edit,
     retry,
     reset: () => setStep({ kind: "pick" }),
   };
-}
-
-function uploadError(err: unknown, t: TFunction): string {
-  if (err instanceof PackageMediaLimitError)
-    return t("upload.mediaFileLimit", { actual: err.actual, max: err.max });
-  if (err instanceof FinalMediaDurationError)
-    return t(`upload.finalMedia.${err.reason}`, { name: err.fileName });
-  if (err instanceof PointImageDimensionsError) return t("upload.pointImageDimensions");
-  if (err instanceof ApiError) {
-    if (err.status === 403) return t("upload.guestTitle");
-    if (err.status === 401) return t("upload.signInFirst");
-    if (err.status === 0) return t("upload.networkError");
-    // Storage limits: the server says which limit and by how much.
-    if (err.status === 413 || err.status === 507 || err.status === 409) return err.message;
-    return t("upload.serverRejected", { message: err.message });
-  }
-  if (err instanceof Error && err.message === COMPATIBILITY_NEEDS_REPAIR)
-    return t("upload.errors.compatibilityNeedsRepair");
-  if (err instanceof Error && err.message === RESUME_OTHER_SOURCE)
-    return t("upload.readErrors.otherSource");
-  return err instanceof Error ? err.message : String(err);
 }

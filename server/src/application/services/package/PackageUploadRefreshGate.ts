@@ -2,16 +2,14 @@ import { randomUUID } from "node:crypto";
 import { inject, singleton } from "tsyringe";
 
 import { RedisService } from "application/services/redis/RedisService";
-import { ClientResponse } from "domain/enums/ClientResponse";
-import { HttpStatus } from "domain/enums/HttpStatus";
-import { ClientError } from "domain/errors/ClientError";
+import { PackageUploadCheckDeferredError } from "domain/errors/PackageUploadCheckDeferredError";
 import { DI_TOKENS } from "shared/di/tokens";
 import { type ILogger } from "shared/logging/ILogger";
 import { LogPrefix } from "shared/logging/LogPrefix";
 
-export const UPLOAD_CHECK_RETRY_SECONDS = 2;
-// Redis frees the slot when the lease expires, even if the worker crashes.
-const LEASE_MS = 30_000;
+export const UPLOAD_CHECK_BUDGET_MS = 20_000;
+// Allow time for finalization before Redis reclaims a crashed worker's slot.
+const LEASE_MS = UPLOAD_CHECK_BUDGET_MS + 10_000;
 const REDIS_COMMAND_TIMEOUT_MS = 1000;
 // The shared hash tag keeps all script keys in one Redis Cluster slot.
 const KEY_PREFIX = "{package-upload-check}";
@@ -70,13 +68,10 @@ export class PackageUploadRefreshGate {
       this.logFailure("Could not acquire the package upload check lease", packageId, error);
     }
     if (slot === 0) {
-      throw new ClientError(ClientResponse.PACKAGE_UPLOAD_CHECK_BUSY, HttpStatus.TOO_MANY_REQUESTS);
+      throw new PackageUploadCheckDeferredError("busy");
     }
     if (typeof slot !== "string" || !slotKeys.includes(slot)) {
-      throw new ClientError(
-        ClientResponse.PACKAGE_UPLOAD_CHECK_UNAVAILABLE,
-        HttpStatus.SERVICE_UNAVAILABLE
-      );
+      throw new PackageUploadCheckDeferredError("unavailable");
     }
 
     return async (cooldown: boolean): Promise<void> => {
@@ -85,7 +80,7 @@ export class PackageUploadRefreshGate {
           RELEASE,
           [packageKey, cooldownKey, slot],
           token,
-          cooldown ? UPLOAD_CHECK_RETRY_SECONDS : 0
+          cooldown ? PackageUploadCheckDeferredError.retryAfterSeconds : 0
         );
       } catch (error) {
         this.logFailure("Could not release the package upload check lease", packageId, error);

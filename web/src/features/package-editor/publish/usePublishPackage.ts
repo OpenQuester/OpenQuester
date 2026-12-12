@@ -1,16 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import { ApiError } from "@/api/client";
 import { useDiscordClientId } from "@/features/auth/discord";
 import { useMe } from "@/features/auth/useMe";
-import {
-  PackageMediaLimitError,
-  uploadPackage,
-  type UploadProgress,
-} from "@/features/upload/upload";
-import { PointImageDimensionsError } from "@/features/upload/pointImageDimensions";
-import { FinalMediaDurationError } from "@/features/upload/finalMediaDuration";
+import { uploadPackage, type UploadProgress } from "@/features/upload/upload";
+import { uploadError } from "@/features/upload/uploadError";
 import { toParsed } from "../packageMedia";
 import { usePackageEditor } from "../packageEditorStore";
 import { playableNumericContent } from "../numericAnswer";
@@ -18,21 +12,8 @@ import { playableNumericContent } from "../numericAnswer";
 export type PublishStep =
   | { kind: "check" }
   | { kind: "uploading"; progress: UploadProgress }
-  | { kind: "done"; id: number; failed: number; unfinished: boolean }
+  | { kind: "done"; id: number; failed: number; unfinished: boolean; confirmationError?: string }
   | { kind: "failed"; error: string };
-
-function publishError(err: unknown, replace: boolean, t: TFunction): string {
-  if (err instanceof PackageMediaLimitError)
-    return t("upload.mediaFileLimit", { actual: err.actual, max: err.max });
-  if (err instanceof FinalMediaDurationError)
-    return t(`upload.finalMedia.${err.reason}`, { name: err.fileName });
-  if (err instanceof PointImageDimensionsError) return t("upload.pointImageDimensions");
-  if (!(err instanceof ApiError)) return String(err);
-  if (err.status === 0) return t("upload.networkError");
-  if (err.status === 413 || err.status === 507) return err.message;
-  if (err.status === 403 && replace) return t("editor.publish.notYours");
-  return t("upload.serverRejected", { message: err.message });
-}
 
 export function usePublishPackage(setStep: (step: PublishStep) => void) {
   const { t } = useTranslation();
@@ -50,7 +31,7 @@ export function usePublishPackage(setStep: (step: PublishStep) => void) {
     try {
       const draft = toParsed(pkg, media);
       const parsed = { ...draft, content: playableNumericContent(draft.content) };
-      const { id, failed, state } = await uploadPackage(
+      const { id, failed, state, confirmationError } = await uploadPackage(
         parsed,
         (progress) => setStep({ kind: "uploading", progress }),
         replace ? publishedId : undefined,
@@ -66,11 +47,16 @@ export function usePublishPackage(setStep: (step: PublishStep) => void) {
         kind: "done",
         id,
         failed: failed.length,
+        confirmationError,
         // Without the server's final status, completion is unknown: keep it resumable
         unfinished: state === null || state.status !== "ready",
       });
     } catch (err) {
-      setStep({ kind: "failed", error: publishError(err, replace, t) });
+      const forbidden = replace && err instanceof ApiError && err.status === 403;
+      setStep({
+        kind: "failed",
+        error: forbidden ? t("editor.publish.notYours") : uploadError(err, t, "publish"),
+      });
     }
   };
 

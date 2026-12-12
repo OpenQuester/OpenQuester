@@ -16,7 +16,8 @@ export function ResumeUploadPage() {
   const { t } = useTranslation();
   const { packageId } = useParams({ from: "/shell/packages/$packageId/upload" });
   const id = Number(packageId);
-  const { confirmation, me, pkg, state, stash, run, pick, uploadStashed } = useResumeUpload(id);
+  const { confirmation, me, pkg, state, stash, run, pick, check, uploadStashed } =
+    useResumeUpload(id);
   if (me.isFetched && !me.data)
     return <Navigate to="/login" search={{ redirect: `/packages/${id}/upload` }} />;
 
@@ -45,7 +46,7 @@ export function ResumeUploadPage() {
                   ? err.message
                   : t("upload.networkError")}
           </p>
-          <Button onClick={() => void state.refetch()} disabled={state.isFetching}>
+          <Button onClick={() => void check()} disabled={state.isFetching}>
             {t("game.tryAgain")}
           </Button>
         </Card>
@@ -64,7 +65,7 @@ export function ResumeUploadPage() {
           error={run.error}
           onFile={(f) => void pick(f)}
           onUploadStashed={() => void uploadStashed()}
-          onCheck={() => void state.refetch()}
+          onCheck={() => void check()}
           checking={state.isFetching}
         />
       ) : null}

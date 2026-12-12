@@ -139,8 +139,8 @@
     "clearFilters": "Clear filters",
     "preview": "Preview questions",
     "uploadUnfinished": "Upload not finished",
-    "uploadUnfinishedHelp": "Some of this package's media is still being uploaded by its author, so a game can't be started with it yet.",
-    "uploadUnfinishedAuthor": "Some media files haven't been uploaded, so nobody can start a game with this package yet. Finish the upload to make it playable.",
+    "uploadUnfinishedHelp": "This package can be used in a game once the server confirms the upload.",
+    "uploadUnfinishedAuthor": "Finish the upload to make this package playable. If you already sent every file, check the upload status again.",
     "resumeUpload": "Finish upload"
   },
   "questionTypes": {
@@ -1006,7 +1006,7 @@
     "showAllFiles_one": "Show all {{count}} file",
     "showAllFiles_other": "Show all {{count}} files",
     "unfinished": "{{uploaded}} of {{total}} media files are uploaded",
-    "unfinishedHelp": "The package is saved, but nobody can start a game with it until all its media is uploaded. You can finish now or later from My packages.",
+    "unfinishedHelp": "The package is saved, but nobody can start a game with it until the server confirms the upload. Check again now or later from My packages.",
     "resumeLater": "Finish later",
     "uploadAnyway": "Upload anyway",
     "duplicates": {
@@ -1769,7 +1769,7 @@
   },
   "resume": {
     "title": "Finish the upload",
-    "notYours": "Only the package's author can finish its upload.",
+    "notYours": "Only the author or an editor can finish this upload.",
     "notFound": "This package doesn't exist any more.",
     "done": "All media is uploaded",
     "doneHelp_one": "Its {{count}} media file is in storage, so the package is ready to play.",

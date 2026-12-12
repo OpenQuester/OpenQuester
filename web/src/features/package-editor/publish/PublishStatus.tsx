@@ -36,15 +36,17 @@ export function PublishDone({ step }: { step: Extract<PublishStep, { kind: "done
   const { t } = useTranslation();
   return (
     <div className={layoutStyles.cardBody} data-testid="publish-done">
-      <p className={typographyStyles.sectionTitleWithIcon}>
-        <CheckIcon size={26} />
-        {t("upload.done")}
-      </p>
-      {step.unfinished && (
+      {step.unfinished ? (
         <p role="alert" className="m-0 text-warning">
-          {step.failed > 0
-            ? t("upload.partial", { count: step.failed })
-            : t("packages.uploadUnfinished")}
+          {step.confirmationError ??
+            (step.failed > 0
+              ? t("upload.partial", { count: step.failed })
+              : t("packages.uploadUnfinished"))}
+        </p>
+      ) : (
+        <p className={typographyStyles.sectionTitleWithIcon}>
+          <CheckIcon size={26} />
+          {t("upload.done")}
         </p>
       )}
       <p className="m-0 text-soft">
