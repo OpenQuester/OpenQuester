@@ -1,26 +1,27 @@
-import { ServerError } from "domain/errors/ServerError";
-import { ValueUtils } from "domain/utils/ValueUtils";
+import { mediaDigest } from "domain/utils/mediaDigest";
 
 export class StorageUtils {
   /** Legacy names may include an extension or uppercase hex digits. */
   public static getFileHash(filename: string): string {
-    return ValueUtils.getRawFilename(filename.toLowerCase());
+    return mediaDigest(filename);
   }
 
   /**
    * Returns file path for bucket with raw filename, pattern:
    *
-   * - "abcd.jpg" returns: "a/ab/abcd"
-   *
-   * - "abcd" returns: "a/ab/abcd"
+   * <first hex digit>/<first two hex digits>/<digest>
    */
   public static parseFilePath(filename: string): string {
-    filename = this.getFileHash(filename);
-    const md5Regex = /^[a-f0-9]+$/;
-    if (!md5Regex.test(filename)) {
-      throw new ServerError(`${filename} is not a md5 hashed value`);
-    }
-    // Use first two characters from valid md5 string
+    return this.pathForHex(this.getFileHash(filename));
+  }
+
+  /** Read-only URL compatibility for legacy hex names outside the migration. */
+  public static storedFilePath(filename: string): string {
+    const hex = /^([a-f0-9]+)(?:\.[^.]*)?$/i.exec(filename)?.[1];
+    return hex ? this.pathForHex(hex.toLowerCase()) : this.parseFilePath(filename);
+  }
+
+  private static pathForHex(filename: string): string {
     return `${filename[0]}/${filename[0] + filename[1]}/${filename}`;
   }
 

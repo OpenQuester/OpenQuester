@@ -6,7 +6,7 @@ import {
   JoinTable,
   ManyToMany,
   OneToMany,
-  OneToOne,
+  ManyToOne,
   PrimaryGeneratedColumn,
   Unique,
   UpdateDateColumn
@@ -61,7 +61,7 @@ export class User implements UserModel {
   @Column({ type: "date", nullable: true })
   birthday?: Date | null;
 
-  @OneToOne(() => File, { nullable: true })
+  @ManyToOne(() => File, { nullable: true })
   @JoinColumn({ name: "avatar" })
   avatar?: File | null;
 

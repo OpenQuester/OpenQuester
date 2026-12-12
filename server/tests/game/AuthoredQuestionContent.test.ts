@@ -47,7 +47,7 @@ const question = (): PackageQuestionDTO => ({
     { order: 2, text: "Explanation after", durationMs: 2000 }
   ],
   answerFiles: [
-    { order: 1, displayTime: 4000, file: { md5: "answer", type: PackageFileType.IMAGE } }
+    { order: 1, displayTime: 4000, file: { md5: "a".repeat(32), type: PackageFileType.IMAGE } }
   ],
   showmanComments: "Private instruction",
   answerExplanation: "After-answer explanation"

@@ -373,11 +373,10 @@ describe("Package upload state", () => {
       unchecked: [files[4]]
     });
     expect(new Set(result.body.missing)).toEqual(new Set(files.slice(3)));
-    const persisted = new Map(sizes).set(alias, 0);
     expect(save).toHaveBeenCalledTimes(1);
-    expect(save).toHaveBeenCalledWith(persisted);
+    expect(save).toHaveBeenCalledWith(sizes);
     expect(await container.resolve(StorageRepository).getSizes([...files, alias], true)).toEqual(
-      persisted
+      sizes
     );
   });
 

@@ -1,4 +1,4 @@
-import { Column, Entity, PrimaryGeneratedColumn } from "typeorm";
+import { Check, Column, Entity, Index, PrimaryGeneratedColumn } from "typeorm";
 
 import { FileSource } from "domain/enums/file/FileSource";
 import { FileDTO } from "domain/types/dto/file/FileDTO";
@@ -6,6 +6,8 @@ import { FileModel } from "domain/types/file/FileModel";
 import { bigintNumber } from "infrastructure/database/models/StorageLimit";
 
 @Entity("file")
+@Check("CHK_file_digest", "filename ~ '^[0-9a-f]{32}$'")
+@Index("IDX_file_digest", ["filename"], { unique: true, where: "filename ~ '^[0-9a-f]{32}$'" })
 export class File implements FileModel {
   @PrimaryGeneratedColumn()
   id!: number;
@@ -16,7 +18,7 @@ export class File implements FileModel {
   @Column({
     type: "enum",
     enum: FileSource,
-    enumName: "file_source_enum",
+    enumName: "file_source_enum"
   })
   source!: FileSource;
 
@@ -46,7 +48,7 @@ export class File implements FileModel {
       created_at: this.created_at,
       filename: this.filename,
       path: this.path,
-      source: this.source,
+      source: this.source
     };
   }
 }

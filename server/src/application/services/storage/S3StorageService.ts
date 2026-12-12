@@ -24,7 +24,7 @@ import { S3FileUrlBuilder } from "infrastructure/storage/S3FileUrlBuilder";
 import { DependencyService } from "application/services/dependency/DependencyService";
 import { type ObjectStorage } from "shared/storage/ObjectStorage";
 import { StorageUtils } from "infrastructure/utils/StorageUtils";
-import { ValueUtils } from "domain/utils/ValueUtils";
+import { mediaDigest } from "domain/utils/mediaDigest";
 
 export interface UsageEntries {
   users: User[];
@@ -173,12 +173,12 @@ export class S3StorageService {
     const links: Record<string, string> = {};
 
     for (const file of files) {
-      const filename = ValueUtils.getRawFilename(file.filename.toLowerCase());
+      const filename = mediaDigest(file.filename);
 
       links[filename] = await this.generatePresignedUrl(
         "PUT",
         this.s3Context.bucket,
-        `${file.path}${filename}`,
+        StorageUtils.parseFilePath(filename),
         expiresIn,
         filename
       );
@@ -198,6 +198,7 @@ export class S3StorageService {
       source = FileSource.S3;
     }
 
+    filename = mediaDigest(filename);
     const filenameWithPath = StorageUtils.parseFilePath(filename);
 
     const link = await this.generatePresignedUrl(
@@ -208,7 +209,7 @@ export class S3StorageService {
       filename
     );
 
-    const file = await this._writeFile(filenameWithPath.replace(filename, ""), filename, source);
+    const file = await this._writeFile(StorageUtils.getFilePath(filename), filename, source);
 
     if (user || pack) {
       await this._writeUsage(file, user, pack);

@@ -1,4 +1,5 @@
 import { PackageFileType } from "domain/enums/package/PackageFileType";
+import { mediaDigest } from "domain/utils/mediaDigest";
 import { type PackageDTO } from "domain/types/dto/package/PackageDTO";
 import { type PackageFileDTO } from "domain/types/dto/package/PackageFileDTO";
 import { type PackageQuestionDTO } from "domain/types/dto/package/PackageQuestionDTO";
@@ -15,8 +16,7 @@ export type PackageMediaContent = Pick<PackageDTO, "logo"> & {
 /** Reads which media files a package uses. */
 export class PackageMediaLogic {
   /**
-   * Every file the package content references, keyed by its stored name (an
-   * MD5, sometimes with an extension), with its media kind: the logo, the
+   * Every file the package content references, keyed by digest, with its media kind: the logo, the
    * question and answer files of every question, and choice answer images.
    */
   public static collectFiles(content: PackageMediaContent): Map<string, Set<PackageFileType>> {
@@ -36,14 +36,15 @@ export class PackageMediaLogic {
         file.type === PackageFileType.AUDIO || file.type === PackageFileType.VIDEO
           ? file.type
           : PackageFileType.IMAGE;
-      const kinds = files.get(file.md5) ?? new Set<PackageFileType>();
+      const digest = mediaDigest(file.md5);
+      const kinds = files.get(digest) ?? new Set<PackageFileType>();
       kinds.add(kind);
-      files.set(file.md5, kinds);
+      files.set(digest, kinds);
     }
     return files;
   }
 
-  private static *media(content: PackageMediaContent) {
+  public static *media(content: PackageMediaContent) {
     yield content.logo?.file;
 
     for (const round of content.rounds ?? []) {

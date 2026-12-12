@@ -19,6 +19,7 @@ import { PackageUploadStatus } from "domain/enums/package/PackageUploadStatus";
 import { ClientResponse } from "domain/enums/ClientResponse";
 import { HttpStatus } from "domain/enums/HttpStatus";
 import { ClientError } from "domain/errors/ClientError";
+import { snapshotMediaDigest } from "domain/utils/mediaDigest";
 
 interface PackageThemeStoreDTO {
   id: number;
@@ -81,7 +82,10 @@ export class PackageStore {
         ? (JSON.parse(files) as string[])
         : await this.getLegacyFilenames(key);
       for (const filename of referenced) {
-        filenames.add(filename);
+        const digest = snapshotMediaDigest(filename);
+        if (digest) {
+          filenames.add(digest);
+        }
       }
     }
 
@@ -95,12 +99,15 @@ export class PackageStore {
       .filter(([field]) => /^q:\d+$/.test(field))
       .map(([, value]) => JSON.parse(value) as PackageQuestionDTO);
 
-    return [
-      ...PackageMediaLogic.collectFiles({
-        logo: meta?.logo,
-        rounds: [{ themes: [{ questions }] }]
-      }).keys()
-    ];
+    const media = PackageMediaLogic.media({
+      logo: meta?.logo,
+      rounds: [{ themes: [{ questions }] }]
+    });
+    const filenames: string[] = [];
+    for (const file of media) {
+      if (file?.md5) filenames.push(file.md5);
+    }
+    return filenames;
   }
 
   /** Get the Redis key for a game's package hash. */
