@@ -14,6 +14,7 @@ import { asUserId } from "domain/types/ids";
 import { type GuestCleanupBatch, type InactiveGuest } from "domain/types/storage/GuestCleanupTypes";
 import { Database } from "infrastructure/database/Database";
 import { StorageLimit } from "infrastructure/database/models/StorageLimit";
+import { UploadReservation } from "infrastructure/database/models/UploadReservation";
 import { FileUsage } from "infrastructure/database/models/FileUsage";
 import { File } from "infrastructure/database/models/File";
 import { User } from "infrastructure/database/models/User";
@@ -117,9 +118,12 @@ export class StorageRepository {
   }
 
   /** A late declaration can neither lower a pending size nor override a measurement. */
-  public async setDeclaredSizes(sizes: Map<string, number>): Promise<void> {
+  public async setDeclaredSizes(
+    sizes: Map<string, number>,
+    manager: EntityManager = this.ds.manager
+  ): Promise<void> {
     if (sizes.size === 0) return;
-    await this.ds.query(
+    await manager.query(
       `UPDATE "file" f SET "size" = v."size"
        FROM unnest($1::text[], $2::bigint[]) AS v("filename", "size")
        WHERE f."filename" = v."filename" AND f."size_verified_at" IS NULL
@@ -239,6 +243,25 @@ export class StorageRepository {
       .getRawMany<StorageFilename>();
 
     return files.map((file) => file.filename);
+  }
+
+  /** Resume cannot borrow a length declared by another uploader or package. */
+  public async getUploadSizes(
+    packageId: number,
+    filenames: string[]
+  ): Promise<Map<string, number>> {
+    if (!filenames.length) return new Map();
+    const rows = await this.ds
+      .getRepository(FileUsage)
+      .createQueryBuilder("usage")
+      .innerJoin("usage.file", "file")
+      .select("file.filename", "filename")
+      .addSelect("usage.upload_size", "size")
+      .where("usage.package_id = :packageId", { packageId })
+      .andWhere("file.filename IN (:...filenames)", { filenames })
+      .andWhere("usage.upload_size > 0")
+      .getRawMany<FileSizeRow>();
+    return new Map(rows.map((row) => [row.filename, Number(row.size)]));
   }
 
   /** Every MD5 the package uses, and whether storage has confirmed it holds that file. */
@@ -477,6 +500,15 @@ export class StorageRepository {
       .createQueryBuilder("file")
       .select("file.filename", "filename")
       .where("file.filename ~ '^[0-9a-f]{32}$'");
+
+    const staged = query
+      .subQuery()
+      .select("1")
+      .from(UploadReservation, "reservation")
+      .where("reservation.filename = file.filename")
+      .andWhere("reservation.standalone = true")
+      .andWhere("reservation.expires_at > now()");
+    query.andWhere(`NOT EXISTS ${staged.getQuery()}`);
 
     for (const [model, property] of [
       [FileUsage, "file"],

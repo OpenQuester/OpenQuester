@@ -3,6 +3,7 @@ import { In, type Repository } from "typeorm";
 
 import { DI_TOKENS } from "shared/di/tokens";
 import { type File } from "infrastructure/database/models/File";
+import { UploadReservation } from "infrastructure/database/models/UploadReservation";
 import { FileUsage } from "infrastructure/database/models/FileUsage";
 import { type Package } from "infrastructure/database/models/package/Package";
 import { User } from "infrastructure/database/models/User";
@@ -72,7 +73,16 @@ export class FileUsageRepository {
       package: pack
     });
 
-    return this.repository.save(usage);
+    const saved = await this.repository.save(usage);
+    if (user && !pack) {
+      // The avatar reference now protects this object. Release its staging slot.
+      await this.repository.manager.update(
+        UploadReservation,
+        { user_id: user.id, filename: file.filename, standalone: true },
+        { standalone: false }
+      );
+    }
+    return saved;
   }
 
   public async writeBulkUsage(filesData: { files: File[]; user?: User; pack?: Package }) {

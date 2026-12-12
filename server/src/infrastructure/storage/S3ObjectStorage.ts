@@ -76,15 +76,15 @@ export class S3ObjectStorage implements ObjectStorage {
       const command = new PutObjectCommand({
         Bucket: input.bucket,
         Key: input.key,
-        ContentMD5: input.contentMd5Hex
-          ? Buffer.from(input.contentMd5Hex, "hex").toString("base64")
-          : undefined,
+        ContentMD5: Buffer.from(input.contentMd5Hex, "hex").toString("base64"),
+        ContentLength: input.contentLength,
         IfNoneMatch: "*"
       });
 
       const signed = await getSignedUrl(this.proxyUploadClient ?? this.client, command, {
         expiresIn: input.expiresInSeconds,
-        unhoistableHeaders: new Set(["Content-MD5", "If-None-Match"])
+        signableHeaders: new Set(["content-length", "content-md5", "if-none-match"]),
+        unhoistableHeaders: new Set(["content-length", "content-md5", "if-none-match"])
       });
 
       return this.proxyUploadClient ? this._viaProxy(signed) : signed;

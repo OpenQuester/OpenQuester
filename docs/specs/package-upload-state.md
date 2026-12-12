@@ -69,14 +69,20 @@ Estimates are advisory; server limits use actual prepared sizes.
 
 `GET /v1/packages/{id}/upload` (author or `edit_package`) returns
 `{ id, status, totalFiles, uploadedFiles, missing, uploadLinks, unchecked? }`
-with fresh links for unconfirmed MD5s. The optional `unchecked` list identifies
+with fresh links only for unconfirmed MD5s with positive declared byte lengths
+on the current version. Links bind the exact length, digest and no-overwrite
+condition. Missing media without a grant stays in `missing`. Replace the content
+with its `fileSizes` to authorize transfer, including for older interrupted
+uploads. See `storage-limits.md` for reservation limits and expiry.
+The optional `unchecked` list identifies
 files in `missing` whose presence is unknown after a storage error or timeout.
-Both lists use the lowercase MD5 keys of `uploadLinks`, including for legacy
+Both lists use lowercase MD5s, including for legacy
 filenames with extensions. Progress counts distinct storage objects. Repeated
 references share one HEAD request and one signed link per check.
 A check already in progress, cooling down, or made
 stale by a replacement returns **429**. If the shared verification slots or
 Redis are unavailable it returns **503**. Both responses set `Retry-After: 2`.
+An exhausted reservation count also returns **429** without a short retry hint.
 The web app retries the status request up to twice. A manual retry keeps the
 selected package ID. After a partial check, the author can check again
 without selecting the archive or resending successful uploads. Measured

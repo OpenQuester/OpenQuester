@@ -15,6 +15,15 @@ export interface ClientFileSizes {
   [filename: string]: number;
 }
 
+/** Immutable budget and exact lengths for one batch of storage capabilities. */
+export interface UploadPlan {
+  userId: number;
+  sizes: Map<string, number>;
+  accountLimit: number | null;
+  bucketLimit: number | null;
+  expiresAt: Date;
+}
+
 /** Bytes; null means no limit. */
 export interface StorageLimits {
   userQuotaBytes: number | null;

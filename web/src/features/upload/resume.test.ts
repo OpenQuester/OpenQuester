@@ -168,6 +168,46 @@ describe("resuming an upload from a picked file", () => {
     expect(optimizePackage).toHaveBeenCalledOnce();
   });
 
+  it("resubmits exact lengths for a matching legacy archive with no PUT grant", async () => {
+    const image = {
+      md5: "a".repeat(32),
+      bytes: new Uint8Array(13),
+      type: "image" as const,
+      name: "picture.png",
+    };
+    const parsed: ParsedPackage = {
+      format: "oq",
+      content: { title: "Same", rounds: [], ageRestriction: "NONE", tags: [] },
+      files: new Map([[image.md5, image]]),
+      warnings: [],
+    };
+    let replaced = false;
+    fetchMock.mockImplementation(async (input) => {
+      const request = input as Request;
+      const url = new URL(request.url);
+      if (url.pathname.endsWith("/upload"))
+        return json({
+          id: 7,
+          status: replaced ? "ready" : "uploading",
+          missing: replaced ? [] : [image.md5],
+          uploadLinks: {},
+        });
+      if (url.pathname === "/v1/packages")
+        return json({ data: [{ id: 7 }], pageInfo: { total: 1 } });
+      if (request.method === "PUT") {
+        expect(await request.json()).toMatchObject({
+          sourceHash: contentHash(parsed),
+          fileSizes: { [image.md5]: 13 },
+        });
+        replaced = true;
+        return json({ id: 7, uploadStatus: "ready", uploadLinks: {} });
+      }
+      throw new Error("Unexpected request");
+    });
+    expect((await resumeFromFile(7, parsed, () => {})).state?.status).toBe("ready");
+    expect(replaced).toBe(true);
+  });
+
   it("does not replace a package just because storage could not check a file", async () => {
     const parsed: ParsedPackage = {
       format: "oq",
