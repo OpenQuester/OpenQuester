@@ -2,7 +2,6 @@ import { afterAll, beforeAll, afterEach, describe, expect, it } from "@jest/glob
 import { type Express } from "express";
 import { createHttpTestClient, type HttpTestClient } from "tests/e2e/harness/HttpTestClient";
 import { container } from "tsyringe";
-import { UserRepository } from "infrastructure/database/repositories/UserRepository";
 import { Repository } from "typeorm";
 
 import { UpdateUserInputDTO } from "application/types/user/UpdateUserInputDTO";
@@ -12,6 +11,7 @@ import { PlayerRole } from "domain/types/game/PlayerRole";
 import { UserChangeBroadcastData } from "domain/types/socket/events/SocketEventInterfaces";
 import { FileSource } from "domain/enums/file/FileSource";
 import { Permissions } from "domain/enums/Permissions";
+import { UserCacheStore } from "infrastructure/cache/UserCacheStore";
 import { File } from "infrastructure/database/models/File";
 import { Permission } from "infrastructure/database/models/Permission";
 import { User } from "infrastructure/database/models/User";
@@ -66,15 +66,14 @@ describe("User Notification Rooms Tests", () => {
         const roles = suite.dataSource.getRepository(Permission);
         const name = Permissions.GET_ANOTHER_USER;
         const permission = (await roles.findOneBy({ name })) ?? (await roles.save({ name }));
-        await container.resolve(UserRepository).save(
-          userRepo.create({
-            id: owner.id,
-            discord_id: "123456789012345678",
-            birthday: new Date(1998, 2, 20),
-            avatar,
-            permissions: [permission]
-          })
-        );
+        await userRepo.save({
+          id: owner.id,
+          discord_id: "123456789012345678",
+          birthday: new Date(1998, 2, 20),
+          avatar,
+          permissions: [permission]
+        });
+        await container.resolve(UserCacheStore).delete(owner.id);
         const { cookie } = await utils.loginExistingUser(app, owner.id);
         const updates = [playerSockets[0], spectator].map((socket) =>
           scenario.waitForEvent(socket, SocketIOUserEvents.USER_CHANGE)
