@@ -39,6 +39,10 @@ export class SocketUserDataService {
     return this.socketUserDataRepository.update(socketId, data);
   }
 
+  public async clearGameForUser(userId: number, gameId: string): Promise<string | null> {
+    return this.socketUserDataRepository.clearGameForUser(userId, gameId);
+  }
+
   public async revoke(userId: number, expectedSocketId?: string) {
     return this.socketUserDataRepository.revoke(userId, expectedSocketId);
   }

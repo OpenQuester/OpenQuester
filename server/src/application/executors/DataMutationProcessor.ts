@@ -8,6 +8,8 @@ import { GamePipelineService } from "application/services/pipeline/GamePipelineS
 import { PlayerGameStatsService } from "application/services/statistics/PlayerGameStatsService";
 import { type Game } from "domain/entities/game/Game";
 import { DataMutationType } from "domain/enums/DataMutationType";
+import { SocketIOGameEvents } from "domain/enums/SocketIOEvents";
+import { UserNotificationRoomService } from "application/services/socket/UserNotificationRoomService";
 import { type ActionExecutionContext } from "domain/types/action/ActionExecutionContext";
 import { type ActionHandlerResult } from "domain/types/action/ActionHandlerResult";
 import {
@@ -42,6 +44,7 @@ interface ClassifiedMutations {
   socketSessionUpdates: UpdateSocketSessionMutation[];
   playerStatsUpdates: UpdatePlayerStatsMutation[];
   disconnectSockets: DisconnectSocketMutation[];
+  removedUserIds: number[];
 }
 
 /**
@@ -52,7 +55,7 @@ interface ClassifiedMutations {
  * {@link classifyMutations} tells you exactly what each mutation type does.
  *
  * Processing order:
- *   1. **Classify** — switch-case groups mutations by type
+ *   1. **Classify** — group mutations and revoke removed players' access
  *   2. **OUT pipeline** — SAVE_GAME + TIMER_SET + TIMER_DELETE batched in 1 RT
  *   3. **Socket session updates** — socket↔game association written to Redis
  *   4. **Player stats updates** — stats initialisation / leftAt clearance
@@ -69,6 +72,7 @@ export class DataMutationProcessor {
     private readonly broadcastService: GameActionBroadcastService,
     private readonly gameLifecycleService: GameLifecycleService,
     private readonly socketUserDataService: SocketUserDataService,
+    private readonly userNotificationRoomService: UserNotificationRoomService,
     private readonly playerGameStatsService: PlayerGameStatsService,
     @inject(DI_TOKENS.RealtimeGateway) private readonly realtimeGateway: RealtimeGateway,
     @inject(DI_TOKENS.Logger) private readonly logger: ILogger
@@ -88,8 +92,19 @@ export class DataMutationProcessor {
   ): Promise<void> {
     const classified = this.classifyMutations(result.mutations);
 
+    // Revoke before saving the new state. Direct chat can race the game lock,
+    // and this very action can also advance a script and reveal another step.
+    const removals = new Map<number, string | null>();
+    for (const userId of classified.removedUserIds) {
+      const socketId = await this.socketUserDataService.clearGameForUser(userId, ctx.game.id);
+      removals.set(userId, socketId);
+    }
     await this.executePipeline(classified, ctx.game);
-
+    // Persist the departure even if a remote adapter fails to acknowledge it.
+    // Wait for all replicas before any of this action's broadcasts.
+    for (const [userId, socketId] of removals) {
+      await this.removeGameAccess(ctx.game, userId, socketId, classified.broadcasts);
+    }
     await this.executeSocketSessionUpdates(classified.socketSessionUpdates);
     // TODO: Since player stats updates is DB action - should be done in async to not block websocket event flow
     await this.executePlayerStatsUpdates(classified.playerStatsUpdates);
@@ -118,6 +133,7 @@ export class DataMutationProcessor {
    * - **GAME_COMPLETION** → lifecycle handler queued before finish broadcasts
    */
   private classifyMutations(mutations: DataMutation[]): ClassifiedMutations {
+    const removedUserIds: number[] = [];
     let saveGame: SaveGameMutation | null = null;
     let deleteGame: DeleteGameMutation | null = null;
     const timerSets: SetTimerMutation[] = [];
@@ -164,6 +180,10 @@ export class DataMutationProcessor {
           playerStatsUpdates.push(mutation);
           break;
 
+        case DataMutationType.REMOVE_GAME_ACCESS:
+          removedUserIds.push(mutation.userId);
+          break;
+
         case DataMutationType.DISCONNECT_SOCKET:
           disconnectSockets.push(mutation);
           break;
@@ -179,8 +199,45 @@ export class DataMutationProcessor {
       completions,
       socketSessionUpdates,
       playerStatsUpdates,
-      disconnectSockets
+      disconnectSockets,
+      removedUserIds
     };
+  }
+
+  private async removeGameAccess(
+    game: Game,
+    userId: number,
+    socketId: string | null,
+    broadcasts: BroadcastMutation[]
+  ): Promise<void> {
+    const profileRooms = game.players.map((player) =>
+      this.userNotificationRoomService.getUserNotificationRoom(player.meta.id)
+    );
+    try {
+      await this.realtimeGateway.removeGameAccess({
+        gameId: game.id,
+        userId,
+        socketId,
+        profileRooms
+      });
+    } catch (error) {
+      if (socketId) {
+        this.realtimeGateway.disconnectSocket(socketId, userId);
+      }
+      throw error;
+    }
+    await this.userNotificationRoomService.unsubscribeGameFromUserNotifications(game.id, userId);
+    if (!socketId) {
+      return;
+    }
+    // The target has left the room. Only the removal notices also go to it directly.
+    const notices = broadcasts.filter(
+      ({ event }) =>
+        event === SocketIOGameEvents.PLAYER_KICKED || event === SocketIOGameEvents.LEAVE
+    );
+    for (const { event, data } of notices) {
+      broadcasts.push(DataMutationConverter.socketBroadcastMutation(socketId, event, data));
+    }
   }
 
   // ════════════════════════════════════════════════════════════════════════
@@ -299,7 +356,12 @@ export class DataMutationProcessor {
             );
             break;
           case MutationAction.SCRIPT_ANSWER:
-            await this.playerGameStatsService.updatePlayerAnswerStats(mutation.gameId, mutation.userId, mutation.payload.answerType, mutation.payload.newScore);
+            await this.playerGameStatsService.updatePlayerAnswerStats(
+              mutation.gameId,
+              mutation.userId,
+              mutation.payload.answerType,
+              mutation.payload.newScore
+            );
             break;
           case MutationAction.END_SESSION:
             await this.playerGameStatsService.endPlayerSession(

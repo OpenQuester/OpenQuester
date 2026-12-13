@@ -152,6 +152,11 @@ describe("Admin panel moderation", () => {
           .expect(HttpStatus.NO_CONTENT);
 
         await Promise.all([kicked, kickedSelf]);
+        await scenario.assert.waitForActionsComplete({ gameId: setup.gameId });
+        const removed = setup.playerSockets[1];
+        expect((await utils.getSocketUserData(removed))?.gameId).toBeNull();
+        const gateway = container.resolve<RealtimeGateway>(DI_TOKENS.RealtimeGateway);
+        expect(await gateway.getRoomSocketIds(setup.gameId)).not.toContain(removed.id);
 
         const game = await utils.getGameFromGameService(setup.gameId);
         expect(game.getPlayer(target, { fetchDisconnected: false })).toBeNull();

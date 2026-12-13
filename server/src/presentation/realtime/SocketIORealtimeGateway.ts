@@ -3,15 +3,32 @@ import { type Namespace } from "socket.io";
 import { type RealtimeEvent, RealtimeEventTarget } from "application/ports/realtime/RealtimeEvent";
 import {
   type RealtimeGateway,
+  type GameAccessRemoval,
   type SocketRuntimeContextUpdate
 } from "application/ports/realtime/RealtimeGateway";
-import { SOCKET_RUNTIME_CONTEXT_UPDATE_EVENT } from "domain/constants/socket";
+import {
+  SOCKET_RUNTIME_CONTEXT_UPDATE_EVENT,
+  USER_NOTIFICATION_ROOM_PREFIX
+} from "domain/constants/socket";
 import { ServerError } from "domain/errors/ServerError";
 
 const DISCONNECT_OWNED_SOCKET = "socket:disconnect-owned";
+const REMOVE_GAME_ACCESS = "socket:remove-game-access";
 
 export class SocketIORealtimeGateway implements RealtimeGateway {
   constructor(private readonly namespace: Namespace) {
+    this.namespace.on(
+      REMOVE_GAME_ACCESS,
+      async (removal: GameAccessRemoval, done: (ok: boolean) => void) => {
+        try {
+          await this.removeLocalGameAccess(removal);
+        } catch {
+          done(false);
+          return;
+        }
+        done(true);
+      }
+    );
     this.namespace.on(DISCONNECT_OWNED_SOCKET, (socketId: string, userId: number) => {
       this.disconnectLocalSocket(socketId, userId);
     });
@@ -52,6 +69,49 @@ export class SocketIORealtimeGateway implements RealtimeGateway {
 
   public leaveRoom(socketId: string, roomId: string): void {
     this.namespace.in(socketId).socketsLeave(roomId);
+  }
+
+  public async removeGameAccess(removal: GameAccessRemoval): Promise<void> {
+    await this.removeLocalGameAccess(removal);
+    if ((await this.namespace.adapter.serverCount()) > 1) {
+      const replies = await this.namespace.serverSideEmitWithAck(REMOVE_GAME_ACCESS, removal);
+      if (replies.some((ok) => !ok)) {
+        throw new ServerError("Could not remove game access on all servers");
+      }
+    }
+  }
+
+  private async removeLocalGameAccess(removal: GameAccessRemoval): Promise<void> {
+    const { gameId, userId, socketId, profileRooms } = removal;
+    const members = new Set(this.namespace.adapter.rooms.get(gameId));
+    if (socketId) {
+      members.add(socketId);
+    }
+    for (const id of members) {
+      const socket = this.namespace.sockets.get(id);
+      if (socket?.userId !== userId) {
+        continue;
+      }
+
+      // A previously departed peer may no longer be in the roster. Remove
+      // the actual subscriptions, preserving the socket's own delivery room.
+      const rooms = [gameId];
+      if (!socket.gameId || socket.gameId === gameId) {
+        socket.gameId = null;
+        rooms.push(
+          ...[...socket.rooms].filter((room) => room.startsWith(USER_NOTIFICATION_ROOM_PREFIX))
+        );
+      } else {
+        // Leave the newer game's context and unrelated subscriptions intact.
+        rooms.push(...profileRooms.filter((room) => socket.rooms.has(room)));
+      }
+      try {
+        await Promise.all(rooms.map((room) => socket.leave(room)));
+      } catch {
+        // A failed room removal must not leave a live subscriber behind.
+        socket.disconnect(true);
+      }
+    }
   }
 
   public disconnectSocket(socketId: string, userId: number): void {
