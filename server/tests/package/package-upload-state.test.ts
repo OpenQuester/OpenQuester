@@ -21,6 +21,7 @@ import { AgeRestriction } from "domain/enums/game/AgeRestriction";
 import { PackageUploadStatus } from "domain/enums/package/PackageUploadStatus";
 import { Permissions } from "domain/enums/Permissions";
 import { type PackageDTO } from "domain/types/dto/package/PackageDTO";
+import { UserCacheStore } from "infrastructure/cache/UserCacheStore";
 import { File } from "infrastructure/database/models/File";
 import { Package } from "infrastructure/database/models/package/Package";
 import { User } from "infrastructure/database/models/User";
@@ -223,11 +224,16 @@ describe("Package upload state", () => {
     const editPackage =
       (await permissions.findOneBy({ name: Permissions.EDIT_PACKAGE })) ??
       (await permissions.save({ name: Permissions.EDIT_PACKAGE }));
-    await userRepo.save({ ...other.user, permissions: [editPackage] });
+    const editor = await userRepo.save({ ...other.user, permissions: [editPackage] });
 
     const confirmed = await http.get(path).set("Cookie", other.cookie).expect(200);
     expect(confirmed.body.status).toBe("ready");
     expect(head).toHaveBeenCalledTimes(1);
+
+    // A delayed cache refill can still contain the old grant after revocation.
+    await userRepo.save({ ...editor, permissions: [] });
+    jest.spyOn(container.resolve(UserCacheStore), "get").mockResolvedValue(editor);
+    await http.get(path).set("Cookie", other.cookie).expect(403);
   });
 
   it("shares upload check slots and cooldowns between independent gates", async () => {
