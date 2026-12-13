@@ -118,6 +118,12 @@ export class GameActionExecutor {
     }
 
     const queueResult = await this.queueService.queueActionAndTryStartProcessor(action);
+    if (queueResult.drainOnly) {
+      // A full backlog outlived its lock owner. Drain the accepted work, then
+      // tell this sender their command was not accepted.
+      await this.drainQueue(action.gameId, queueResult.lockToken);
+      throw new ClientError(ClientResponse.TOO_MANY_REQUESTS, HttpStatus.TOO_MANY_REQUESTS);
+    }
 
     this.logger.debug(`Action submitted`, {
       prefix: LogPrefix.ACTION,

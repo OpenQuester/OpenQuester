@@ -7,6 +7,9 @@ import { GAME_TTL_IN_SECONDS } from "domain/constants/game";
 import { questionTransitionTimerKey, timerKey } from "domain/constants/redisKeys";
 import type { Game } from "domain/entities/game/Game";
 import { GameActionType } from "domain/enums/GameActionType";
+import { ClientResponse } from "domain/enums/ClientResponse";
+import { HttpStatus } from "domain/enums/HttpStatus";
+import { ClientError } from "domain/errors/ClientError";
 import { QuestionState } from "domain/types/dto/game/state/QuestionState";
 import { parseTimerKey, TimerKeyType, type ParsedTimerKey } from "domain/utils/parseTimerKey";
 import {
@@ -56,6 +59,18 @@ function setup(game: Game) {
 }
 
 describe("timer expiration routing", () => {
+  it("retries the same expiration when even the server reserve was busy", async () => {
+    const game = buildGame(gameId, buildTimer());
+    game.setQuestionState(QuestionState.SHOWING);
+    const { handler, submitAction } = setup(game);
+    submitAction.mockRejectedValueOnce(
+      new ClientError(ClientResponse.TOO_MANY_REQUESTS, HttpStatus.TOO_MANY_REQUESTS)
+    );
+    await handler.handle(timerKey(gameId));
+    expect(submitAction).toHaveBeenCalledTimes(2);
+    expect(submitAction.mock.calls[1]).toEqual(submitAction.mock.calls[0]);
+  });
+
   it.each([timerKey(gameId, QuestionState.SHOWING), ...invalidKeys])(
     "ignores %j before loading game state",
     async (key) => {
