@@ -504,6 +504,7 @@ describe("Game Lock and Queue Mechanics", () => {
             questionId: secretQuestion!.id
           });
           await pickedPromise;
+          await scenario.assert.waitForActionsComplete({ gameId });
 
           const transferState = await utils.getGameState(gameId);
           expect(transferState!.questionState).toBe(QuestionState.SECRET_TRANSFER);
@@ -674,6 +675,7 @@ describe("Game Lock and Queue Mechanics", () => {
           );
           await testUtils.expireTimerAndWaitForAction(gameId, GameActionType.TIMER_BIDDING_EXPIRED);
           const firstTimeoutBid = await firstTimeoutBidPromise;
+          await scenario.assert.waitForActionsComplete({ gameId });
           expect(firstTimeoutBid).toEqual({
             playerId: playerUsers[0].id,
             bidType: StakeBidType.NORMAL,
