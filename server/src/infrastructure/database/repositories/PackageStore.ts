@@ -19,6 +19,8 @@ import { PackageUploadStatus } from "domain/enums/package/PackageUploadStatus";
 import { ClientResponse } from "domain/enums/ClientResponse";
 import { HttpStatus } from "domain/enums/HttpStatus";
 import { ClientError } from "domain/errors/ClientError";
+import { StorageUtils } from "infrastructure/utils/StorageUtils";
+import { snapshotMediaDigest } from "domain/utils/mediaDigest";
 
 interface PackageThemeStoreDTO {
   id: number;
@@ -81,7 +83,10 @@ export class PackageStore {
         ? (JSON.parse(files) as string[])
         : await this.getLegacyFilenames(key);
       for (const filename of referenced) {
-        filenames.add(filename);
+        const digest = snapshotMediaDigest(filename);
+        if (digest) {
+          filenames.add(digest);
+        }
       }
     }
 
@@ -95,12 +100,15 @@ export class PackageStore {
       .filter(([field]) => /^q:\d+$/.test(field))
       .map(([, value]) => JSON.parse(value) as PackageQuestionDTO);
 
-    return [
-      ...PackageMediaLogic.collectFiles({
-        logo: meta?.logo,
-        rounds: [{ themes: [{ questions }] }]
-      }).keys()
-    ];
+    const media = PackageMediaLogic.media({
+      logo: meta?.logo,
+      rounds: [{ themes: [{ questions }] }]
+    });
+    const filenames: string[] = [];
+    for (const file of media) {
+      if (file?.md5) filenames.push(file.md5);
+    }
+    return filenames;
   }
 
   /** Get the Redis key for a game's package hash. */
@@ -117,13 +125,18 @@ export class PackageStore {
     pack: PackageDTO,
     ttl: number = GAME_TTL_IN_SECONDS
   ): Promise<void> {
-    const filenames = [...PackageMediaLogic.collectFiles(pack).keys()];
+    const filenames = new Set<string>();
+    for (const file of PackageMediaLogic.media(pack)) {
+      if (file?.md5) {
+        filenames.add(StorageUtils.storedFileHash(file.md5));
+      }
+    }
     // Check the exact snapshot: content can be replaced after the earlier
     // ID-based readiness check, before creation or package switching loads it.
     if (pack.uploadStatus === PackageUploadStatus.UPLOADING) {
       throw new ClientError(ClientResponse.PACKAGE_UPLOAD_UNFINISHED, HttpStatus.CONFLICT, {
-        missing: filenames.length,
-        total: filenames.length
+        missing: filenames.size,
+        total: filenames.size
       });
     }
     const key = this.getPackageKey(gameId);
@@ -146,7 +159,7 @@ export class PackageStore {
 
     // Every media file the game may show: storage cleanup must keep them while
     // the game runs, even if the package is edited and stops using them
-    fields[PackageStore.FILES_FIELD] = JSON.stringify(filenames);
+    fields[PackageStore.FILES_FIELD] = JSON.stringify([...filenames]);
 
     // Store each round and its questions
     for (const round of pack.rounds) {

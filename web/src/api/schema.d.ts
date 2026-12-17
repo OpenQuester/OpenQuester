@@ -17,7 +17,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    filename: string;
+                    filename: components["schemas"]["MediaFilename"];
                 };
                 cookie?: never;
             };
@@ -50,7 +50,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    filename: string;
+                    filename: components["schemas"]["MediaFilename"];
                 };
                 cookie?: never;
             };
@@ -93,7 +93,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    filename: string;
+                    filename: components["schemas"]["MediaFilename"];
                 };
                 cookie?: never;
             };
@@ -140,7 +140,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    filename: string;
+                    filename: components["schemas"]["MediaFilename"];
                 };
                 cookie?: never;
             };
@@ -3399,8 +3399,7 @@ export interface components {
              * @example 2024-01-01
              */
             birthday?: string | null;
-            /** @example filename_of_file_in_bucket */
-            avatar?: string | null;
+            avatar?: components["schemas"]["MediaFilename"] | null;
         };
         UserPermissionsUpdate: {
             /**
@@ -3962,7 +3961,7 @@ export interface components {
          *       "text": "Option 3 with image",
          *       "file": {
          *         "id": 227,
-         *         "md5": "f99d8c12300b204as800998ecf90777",
+         *         "md5": "d41d8cd98f00b204e9800998ecf8427e",
          *         "type": "image",
          *         "link": "https://example.com/file123"
          *       }
@@ -3995,24 +3994,21 @@ export interface components {
          * @enum {string}
          */
         QuestionTransferType: "any" | "exceptCurrent";
+        /**
+         * @description MD5 digest. Input accepts mixed case and a single optional extension. Stored names and upload link keys use lowercase hex without an extension.
+         * @example d41d8cd98f00b204e9800998ecf8427e
+         */
+        MediaFilename: string;
         /** @description Basic file metadata for upload, used in place of full File model for input */
         FileInput: {
-            /**
-             * @description MD5 hash of the file
-             * @example d41d8cd98f00b204e9800998ecf8427e
-             */
-            md5: string;
+            md5: components["schemas"]["MediaFilename"];
             type: components["schemas"]["PackageFileType"];
         };
         /** @description Basic file metadata */
         FileItem: {
             /** @example 727 */
             id?: number | null;
-            /**
-             * @description MD5 hash of the file
-             * @example d41d8cd98f00b204e9800998ecf8427e
-             */
-            md5: string;
+            md5: components["schemas"]["MediaFilename"];
             type: components["schemas"]["PackageFileType"];
             /**
              * @description GET link for file

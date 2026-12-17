@@ -1,12 +1,5 @@
 import { inject, singleton } from "tsyringe";
-import {
-  Brackets,
-  In,
-  IsNull,
-  type DataSource,
-  type EntityManager,
-  type SelectQueryBuilder
-} from "typeorm";
+import { In, type DataSource, type EntityManager, type SelectQueryBuilder } from "typeorm";
 
 import { DI_TOKENS } from "shared/di/tokens";
 import {
@@ -99,47 +92,40 @@ export class StorageRepository {
     }));
   }
 
-  /** Known sizes for these MD5s, whoever uploaded them. */
-  public async getSizes(filenames: string[], verifiedOnly = false): Promise<Map<string, number>> {
-    if (filenames.length === 0) {
-      return new Map();
-    }
-
-    const query = this.ds
-      .getRepository(File)
-      .createQueryBuilder("file")
-      .select("file.filename", "filename")
-      .addSelect("MAX(file.size)", "size")
-      .where("file.filename IN (:...filenames)", { filenames })
-      .andWhere("file.size IS NOT NULL")
-      .groupBy("file.filename");
-    if (verifiedOnly) {
-      query.andWhere("file.size_verified_at IS NOT NULL");
-    }
-    const rows = await query.getRawMany<FileSizeRow>();
-
-    return new Map(rows.map((row) => [row.filename, Number(row.size)]));
-  }
-
-  /** Which of these MD5s already have a file row (and so are, or will be, stored). */
-  public async getKnownFilenames(filenames: string[]): Promise<Set<string>> {
-    if (filenames.length === 0) {
-      return new Set();
-    }
-
-    const rows = await this.ds.getRepository(File).find({
-      select: { filename: true },
+  public async getSizeRecords(filenames: string[]) {
+    const records = new Map<string, { size: number; verified: boolean }>();
+    if (filenames.length === 0) return records;
+    const files = await this.ds.getRepository(File).find({
+      select: { filename: true, size: true, size_verified_at: true },
       where: { filename: In(filenames) }
     });
-
-    return new Set(rows.map((file) => file.filename));
+    for (const file of files) {
+      if (file.size !== null) {
+        records.set(file.filename, { size: file.size, verified: file.size_verified_at !== null });
+      }
+    }
+    return records;
   }
 
-  /** Records sizes the uploader declared, without overwriting a size read from storage. */
-  public async setDeclaredSizes(sizes: Map<string, number>): Promise<void> {
-    for (const [filename, size] of sizes) {
-      await this.ds.getRepository(File).update({ filename, size_verified_at: IsNull() }, { size });
+  public async getSizes(filenames: string[], verifiedOnly = false): Promise<Map<string, number>> {
+    const records = await this.getSizeRecords(filenames);
+    const sizes = new Map<string, number>();
+    for (const [filename, record] of records) {
+      if (!verifiedOnly || record.verified) sizes.set(filename, record.size);
     }
+    return sizes;
+  }
+
+  /** A late declaration can neither lower a pending size nor override a measurement. */
+  public async setDeclaredSizes(sizes: Map<string, number>): Promise<void> {
+    if (sizes.size === 0) return;
+    await this.ds.query(
+      `UPDATE "file" f SET "size" = v."size"
+       FROM unnest($1::text[], $2::bigint[]) AS v("filename", "size")
+       WHERE f."filename" = v."filename" AND f."size_verified_at" IS NULL
+         AND (f."size" IS NULL OR f."size" < v."size")`,
+      [[...sizes.keys()], [...sizes.values()]]
+    );
   }
 
   /** Sizes confirmed by HEAD or a bucket listing. Rows already correct are left alone. */
@@ -148,8 +134,6 @@ export class StorageRepository {
       return;
     }
 
-    // PostgreSQL bulk UPDATE avoids one round trip per listed object. Filename is
-    // not unique, so ORM upsert cannot update all duplicate rows for each MD5.
     await this.ds.query(
       `UPDATE "file" f SET "size" = v."size", "size_verified_at" = now()
        FROM unnest($1::text[], $2::bigint[]) AS v("filename", "size")
@@ -321,6 +305,7 @@ export class StorageRepository {
       .select("file.filename", "filename")
       .distinct(true)
       .where("file.size_verified_at IS NULL")
+      .andWhere("file.filename ~ '^[0-9a-f]{32}$'")
       .limit(limit);
     if (userId !== undefined) {
       const userFiles = this.userFilesQuery().where(
@@ -485,40 +470,30 @@ export class StorageRepository {
       .addGroupBy("file.filename");
   }
 
-  /** Protect references on every duplicate row, even when legacy file_usage entries are absent. */
+  /** A shared digest may be referenced many times. Check each collection independently. */
   private unusedFilesQuery(manager: EntityManager = this.ds.manager): SelectQueryBuilder<File> {
     const query = manager
       .getRepository(File)
       .createQueryBuilder("file")
       .select("file.filename", "filename")
-      .distinct(true);
-    const references = query
-      .subQuery()
-      .select("1")
-      .from(File, "referencedFile")
-      .leftJoin(FileUsage, "usage", "usage.file = referencedFile.id")
-      .leftJoin(User, "avatarUser", "avatarUser.avatar = referencedFile.id")
-      .leftJoin(Package, "logoPackage", "logoPackage.logo = referencedFile.id")
-      .leftJoin(PackageQuestionFile, "questionFile", "questionFile.file = referencedFile.id")
-      .leftJoin(PackageAnswerFile, "answerFile", "answerFile.file = referencedFile.id")
-      .leftJoin(
-        PackageQuestionChoiceAnswer,
-        "choiceAnswer",
-        "choiceAnswer.file = referencedFile.id"
-      )
-      .where("referencedFile.filename = file.filename")
-      .andWhere(
-        new Brackets((reference) =>
-          reference
-            .where("usage.id IS NOT NULL")
-            .orWhere("avatarUser.id IS NOT NULL")
-            .orWhere("logoPackage.id IS NOT NULL")
-            .orWhere("questionFile.id IS NOT NULL")
-            .orWhere("answerFile.id IS NOT NULL")
-            .orWhere("choiceAnswer.id IS NOT NULL")
-        )
-      );
+      .where("file.filename ~ '^[0-9a-f]{32}$'");
 
-    return query.where(`NOT EXISTS ${references.getQuery()}`);
+    for (const [model, property] of [
+      [FileUsage, "file"],
+      [User, "avatar"],
+      [Package, "logo"],
+      [PackageQuestionFile, "file"],
+      [PackageAnswerFile, "file"],
+      [PackageQuestionChoiceAnswer, "file"]
+    ] as const) {
+      const reference = query
+        .subQuery()
+        .select("1")
+        .from(model, "ref")
+        .where(`ref.${property} = file.id`);
+      query.andWhere(`NOT EXISTS ${reference.getQuery()}`);
+    }
+
+    return query;
   }
 }

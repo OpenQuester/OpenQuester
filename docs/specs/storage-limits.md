@@ -7,8 +7,16 @@ with automatic cleanup of their files and accounts.
 
 ## Model
 
-- Media is content-addressed: the S3 key is the file's MD5, so identical files
-  are stored once. Deduplication saves bucket space, not user quota.
+- The lowercase 32-digit MD5 identifies one file row and one S3 object.
+  Input may use uppercase hex and one alphanumeric extension. Links, sizes,
+  usages and game snapshots all use the digest. Conflicting size declarations
+  for the same digest are charged at the largest declared value.
+- Migration 0.34.5 redirects every usage, avatar and package reference to the
+  same row before removing aliases. It locks writes to the file table and
+  all six referencing tables, so schedule a maintenance window and stop old
+  writers before upgrading. It keeps the most recently verified size
+  and the newest creation time for cleanup. Rollback removes the constraints,
+  but cannot recreate old aliases or IDs. Retain a backup for a full rollback.
 - `file.size` holds each file's bytes: declared by the uploader
   (`fileSizes` in `POST`/`PUT /v1/packages`), then confirmed from storage
   (`size_verified_at`) by `HeadObject` on the user's next upload and by the
@@ -88,8 +96,10 @@ or deleted. Existing ready packages and running games are not revalidated.
   question fields. Reads do not renew the snapshot TTL. Once the last snapshot
   is removed or expires, the files become eligible for later cleanup.
 - Nightly (`S3FilesCleanupJob`, `CRON_S3_CLEANUP_EXPRESSION`):
-  unused files older than 24 hours are deleted, objects with no database row
-  are deleted, and every stored file's size is recorded from the listing.
+  unused files older than 24 hours are deleted. The listing records sizes
+  only at canonical media paths. Objects there with no file row are removed
+  after checking running games and rechecking for new rows. Other keys and
+  the configured ignored folder are left alone.
 - Nightly (`GuestCleanupJob`, `CRON_GUEST_CLEANUP_EXPRESSION`, default 4 AM):
   guests not seen for `GUEST_INACTIVE_DAYS` (default 30) are deleted with
   their avatar. Each batch is removed in a database transaction, followed by

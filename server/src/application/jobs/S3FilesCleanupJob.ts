@@ -1,3 +1,5 @@
+import { MEDIA_FILENAME } from "domain/utils/mediaDigest";
+import { StorageUtils } from "infrastructure/utils/StorageUtils";
 import { BaseCronJob } from "application/jobs/BaseCronJob";
 import { FileService } from "application/services/file/FileService";
 import { CRON_EXP_2_AM_DAILY } from "domain/constants/cron";
@@ -28,24 +30,11 @@ export class S3FilesCleanupJob extends BaseCronJob {
     this.cronExpression = cronExpression;
   }
 
-  /**
-   * Check if a file should be ignored based on its S3 key
-   */
-  private shouldIgnoreFile(s3Key: string): boolean {
-    const ignoredFolder = this.s3Service.getIgnoredCleanupFolder();
-    if (!ignoredFolder) {
-      return false;
-    }
-    return s3Key.startsWith(ignoredFolder);
+  /** Only manage objects at a canonical media key in this bucket. */
+  private isMedia(filename: string, key: string): boolean {
+    return MEDIA_FILENAME.test(filename) && key === StorageUtils.parseFilePath(filename);
   }
 
-  /**
-   * Execute the S3 cleanup process in batches for memory efficiency
-   * 1. Fetch S3 files in batches (1000 files at a time)
-   * 2. For each batch, check which filenames exist in DB
-   * 3. Collect orphaned files (in S3 but not in DB)
-   * 4. After processing all batches, delete all orphaned files
-   */
   protected async run(): Promise<void> {
     const log = this.logger.performance("S3 Files Cleanup Job", {
       prefix: LogPrefix.S3_CLEANUP
@@ -71,10 +60,10 @@ export class S3FilesCleanupJob extends BaseCronJob {
         batchNumber++;
         totalS3Files += s3Batch.length;
 
-        // Filter out files from ignored folder
-        const filteredBatch = ignoredFolder
-          ? s3Batch.filter((file) => !this.shouldIgnoreFile(file.s3Key))
-          : s3Batch;
+        const filteredBatch = s3Batch.filter(
+          ({ filename, s3Key }) =>
+            (!ignoredFolder || !s3Key.startsWith(ignoredFolder)) && this.isMedia(filename, s3Key)
+        );
 
         totalIgnored += s3Batch.length - filteredBatch.length;
 
@@ -99,12 +88,15 @@ export class S3FilesCleanupJob extends BaseCronJob {
 
         await this.storageCleanupService.recordVerifiedSizes(sizes);
 
-        // Find orphaned files in this batch
-        const batchOrphaned = filteredBatch.filter((file) => !existingSet.has(file.filename));
+        const missing = filenames.filter((name) => !existingSet.has(name));
+        const inactive = await this.storageCleanupService.excludeGameMedia(missing);
+        // An upload may have registered a row while we were checking snapshots.
+        const registered = new Set(await this.fileService.getExistingFilenames(inactive));
+        const batchOrphaned = inactive.filter((name) => !registered.has(name));
 
         // Delete orphaned files immediately if any found
         if (batchOrphaned.length > 0) {
-          const s3KeysToDelete = batchOrphaned.map((file) => file.s3Key);
+          const s3KeysToDelete = batchOrphaned.map((name) => StorageUtils.parseFilePath(name));
           await this.s3Service.deleteFilesByS3Keys(s3KeysToDelete);
           totalOrphaned += batchOrphaned.length;
 
