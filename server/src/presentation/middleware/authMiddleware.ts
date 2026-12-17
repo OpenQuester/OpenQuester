@@ -17,47 +17,38 @@ import { ValueUtils } from "domain/utils/ValueUtils";
 import { RequestDataValidator } from "presentation/schemes/RequestDataValidator";
 import { UserActivityService } from "application/services/user/UserActivityService";
 
-const isPublicEndpoint = (env: Environment, requestUrl: string, method: string): boolean => {
-  // Express matches routes case-insensitively, so /V1/... reaches the API too
-  const url = requestUrl.toLowerCase();
-
-  // Only the API needs a session; everything else is the web app's static files.
-  if (url !== "/v1" && !url.startsWith("/v1/") && !url.startsWith("/v1?")) {
+function isPublicEndpoint(env: Environment, req: Request): boolean {
+  // Use only the matched path. Query strings cannot make a protected request public.
+  const path = req.path.toLowerCase().replace(/\/+$/, "");
+  if (path !== "/v1" && !path.startsWith("/v1/")) {
     return true;
   }
-
-  const publicEndpoints = ["v1/api-docs", "v1/users", "v1/files"];
-
-  if (env.ENV === EnvType.DEV) {
-    publicEndpoints.push("v1/dev");
+  if (
+    path.startsWith("/v1/api-docs") ||
+    (env.ENV === EnvType.DEV && path.startsWith("/v1/dev/login/"))
+  ) {
+    return true;
+  }
+  if (req.method === "GET" || req.method === "HEAD") {
+    return (
+      path === "/v1/auth/logout" ||
+      path === "/v1/auth/settings" ||
+      /^\/v1\/(games|packages)(\/[^/]+)?$/.test(path) ||
+      /^\/v1\/files\/[^/]+$/.test(path) ||
+      (path.startsWith("/v1/admin") && !path.startsWith("/v1/admin/api"))
+    );
   }
 
-  const conditionalEndpoints = [
-    { url: "v1/packages", method: "GET" },
-    { url: "v1/games", method: "GET" },
-    { url: "v1/auth/logout", method: "GET" },
-    { url: "v1/auth/settings", method: "GET" },
-    { url: "v1/auth/oauth2", method: "POST" },
-    { url: "v1/auth/discord/activity", method: "POST" },
-    { url: "v1/auth/guest", method: "POST" }
-  ];
-
-  // Allow admin panel static files (but not API endpoints)
-  const isAdminStaticFile = url.startsWith("/v1/admin") && !url.includes("/v1/admin/api/");
-
   return (
-    isAdminStaticFile ||
-    publicEndpoints.some((endpoint) => url.includes(endpoint)) ||
-    conditionalEndpoints.some(
-      (endpoint) => url.includes(endpoint.url) && method === endpoint.method
-    )
+    req.method === "POST" &&
+    ["/v1/auth/oauth2", "/v1/auth/discord/activity", "/v1/auth/guest"].includes(path)
   );
-};
+}
 
 export const verifySession =
   (env: Environment, logger: ILogger) =>
   async (req: Request, res: Response, next: NextFunction) => {
-    if (isPublicEndpoint(env, req.url, req.method)) {
+    if (isPublicEndpoint(env, req)) {
       return next();
     }
 
@@ -70,19 +61,23 @@ export const verifySession =
     const user = await container
       .resolve(UserService)
       .getUserBySession(req.session.userId, {
-        select: ["id", "is_guest"],
+        select: ["id", "is_guest", "session_version"],
         relations: []
       })
       .catch((error: unknown) => {
-        if (error instanceof ClientError && error.message === ClientResponse.USER_NOT_FOUND) {
+        if (
+          error instanceof ClientError &&
+          (error.message === ClientResponse.USER_NOT_FOUND ||
+            error.message === ClientResponse.ACCESS_DENIED)
+        ) {
           return null;
         }
         throw error;
       });
 
-    if (!user) {
-      // A session can outlive its user, for example after a development database reset.
+    if (!user || (req.session.sessionVersion ?? 0) !== user.session_version) {
       delete req.session.userId;
+      delete req.session.sessionVersion;
       return unauthorizedError(req, res);
     }
 

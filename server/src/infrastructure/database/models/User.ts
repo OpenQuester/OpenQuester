@@ -77,6 +77,9 @@ export class User implements UserModel {
   @Column({ default: false })
   is_banned!: boolean;
 
+  @Column({ type: "integer", default: 0, select: false })
+  session_version!: number;
+
   @Column({ default: false })
   is_guest!: boolean;
 

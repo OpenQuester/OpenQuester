@@ -7,7 +7,7 @@ It does this with:
 
 - a **Redis lock** (so only one action can execute)
 - a **Redis queue** (so actions that arrive while locked are not lost)
-- an **IN pipeline / Lua drain prefetch** (game, timer, and socket session are loaded before handler execution)
+- a Lua drain that loads the game and timer, followed by a session check for player commands
 - an **OUT mutation processor** (handlers declare game/timer/socket/broadcast side effects instead of performing hidden writes)
 
 ---
@@ -49,7 +49,8 @@ For each `gameId`:
 2. Try to acquire the Redis lock with an owner token.
 3. If lock is busy, return; another processor is already draining.
 4. If lock is acquired, drain the queue:
-   - atomically verify lock ownership, pop the next action, reacquire the lock with a new token, and prefetch game/timer/socket session
+   - atomically verify lock ownership, pop the next action, reacquire the lock with a new token, and prefetch the game and timer
+   - verify the current socket binding and account version for player commands
    - execute the action handler with prefetched context
    - process declared mutations (Redis save/delete/timer operations, socket-session updates, stats, disconnects, completions, broadcasts)
    - run post-execution socket hooks
@@ -116,7 +117,7 @@ That’s what prevents race conditions like double-scoring, double-advancing, et
 Note: the system guarantees **no overlap**, not a magical “perfect fairness” in network timing.
 Order is basically “who reached Redis first”.
 
-Important implementation detail: queued actions are not a weaker path. The drain script prefetches game state, active timer, and socket session for each queued action, then the normal handler + `DataMutationProcessor` path runs. That keeps queued behavior aligned with immediately processed behavior for broadcasts, timer mutations, game deletion, and socket-session updates.
+The dispatcher reads the Redis session and includes its account version in the action. Direct and queued player commands check the current Redis binding and PostgreSQL account in parallel before handling the action. A delayed command loses authority when the socket is replaced or the account is banned. Transport disconnects check binding ownership for cleanup. Server-generated actions use the existing internal path.
 
 ## Common queued action scenarios
 
