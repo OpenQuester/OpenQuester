@@ -64,8 +64,12 @@ signs in separately.
 ## Server pieces
 
 - `AuthRestApiController`: `POST /v1/auth/discord/activity`, settings field.
-- `DiscordAuthService` / `DiscordApiClient`: code exchange and `/users/@me`
-  (`DISCORD_API_URL` lets tests answer for Discord).
+- `DiscordAuthService` and `DiscordApiClient` check [Discord's authorization metadata](https://docs.discord.com/developers/topics/oauth2#get-current-authorization-information)
+  at `/oauth2/@me` for both website PKCE tokens and exchanged Activity codes.
+  The grant must belong to `DISCORD_CLIENT_ID`, include `identify`, be unexpired
+  and identify the same user as `/users/@me`. These checks precede local
+  account lookup, creation and session changes. Tests use `DISCORD_API_URL`
+  to point at a local Discord substitute.
 - `DiscordActivityService` + `DiscordActivityRestApiController`: lobby per instance.
 - `MiddlewareController`: CORS allows `https://{clientId}.discordsays.com`;
   CSP `frame-ancestors` allows Discord and `X-Frame-Options` is off while the

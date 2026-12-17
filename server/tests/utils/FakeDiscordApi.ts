@@ -8,6 +8,8 @@ export interface FakeDiscordMember {
   code: string;
   accessToken: string;
   user: Record<string, unknown>;
+  /** Override the authorization independently of the current-user profile. */
+  authorization?: Record<string, unknown>;
 }
 
 export interface FakeDiscordAccount extends FakeDiscordMember {
@@ -22,7 +24,7 @@ export interface FakeDiscordAccount extends FakeDiscordMember {
 }
 
 /**
- * Answers Discord's OAuth2 token exchange, `GET /users/@me` and Activity
+ * Answers Discord's OAuth2 token exchange, `GET /oauth2/@me`, `GET /users/@me` and Activity
  * instance lookups like discord.com does, for DISCORD_API_URL in tests.
  */
 export class FakeDiscordApi {
@@ -100,6 +102,22 @@ export class FakeDiscordApi {
             scope: "identify"
           })
         : reply(400, { error: "invalid_grant" });
+    }
+
+    if (req.method === "GET" && req.url === "/oauth2/@me") {
+      const member = members.find(
+        (candidate) => req.headers.authorization === `Bearer ${candidate.accessToken}`
+      );
+      if (!member) {
+        return reply(401, { message: "Unauthorized" });
+      }
+      return reply(200, {
+        application: { id: account.clientId },
+        scopes: ["identify"],
+        expires: new Date(Date.now() + 60_000).toISOString(),
+        user: member.user,
+        ...member.authorization
+      });
     }
 
     if (req.method === "GET" && req.url === "/users/@me") {
