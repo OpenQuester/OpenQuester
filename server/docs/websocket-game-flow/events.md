@@ -221,6 +221,8 @@ Edge cases (server-handled):
 
 ### `question-pick`
 
+The server accepts only an unplayed question under its matching theme on the current board. An unknown or off-board ID gets `question_not_found` before any transition, including a scripted question or an expired round. A played cell gets `question_already_played`.
+
 - Direction: **C→S** request
 - Payload: `{ questionId: number }`
 

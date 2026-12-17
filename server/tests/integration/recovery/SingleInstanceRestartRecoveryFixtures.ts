@@ -92,7 +92,15 @@ export function buildGame(id: string, timer: GameStateTimerDTO | null): Game {
         order: 0,
         name: "Round 1",
         description: "preserved round",
-        themes: [],
+        themes: [
+          {
+            id: 1,
+            name: "Theme 1",
+            description: null,
+            order: 0,
+            questions: [{ id: 20, order: 1, price: 100, questionComment: null, isPlayed: false }]
+          }
+        ],
         type: PackageRoundType.SIMPLE
       },
       currentQuestion: {

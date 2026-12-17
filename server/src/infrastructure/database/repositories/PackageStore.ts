@@ -18,6 +18,7 @@ import { PackageMediaLogic } from "domain/logic/package/PackageMediaLogic";
 import { PackageUploadStatus } from "domain/enums/package/PackageUploadStatus";
 import { ClientResponse } from "domain/enums/ClientResponse";
 import { HttpStatus } from "domain/enums/HttpStatus";
+import { ServerError } from "domain/errors/ServerError";
 import { ClientError } from "domain/errors/ClientError";
 
 interface PackageThemeStoreDTO {
@@ -184,7 +185,16 @@ export class PackageStore {
       }
     }
 
-    await this.redisRepository.hset(key, fields, ttl);
+    // Replace the entire snapshot atomically. HSET alone leaves old round and question fields.
+    const results = await this.redisRepository
+      .multi()
+      .del(key)
+      .hset(key, fields)
+      .expire(key, ttl)
+      .exec();
+    if (!results || results.some(([error]) => error)) {
+      throw new ServerError("Failed to replace game package snapshot");
+    }
 
     this.logger.debug("Package stored in Redis", {
       prefix: LogPrefix.GAME,
@@ -253,6 +263,10 @@ export class PackageStore {
 
     const question = JSON.parse(questionRaw) as PackageQuestionDTO;
     const themeRef = JSON.parse(themeRaw) as PackageQuestionThemeDTO;
+
+    if (question?.id !== questionId || themeRef?.id == null) {
+      return null;
+    }
 
     // Return a PackageThemeDTO-compatible object (callers only use id and name)
     const theme: PackageThemeDTO = {

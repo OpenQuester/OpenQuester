@@ -156,6 +156,10 @@ describe("final bid privacy boundaries", () => {
           RealtimeEvents.toRoom("quiz", SocketIOGameEvents.GAME_DATA, {
             gameState: {
               ...gameState,
+              currentRound: {
+                ...gameState.currentRound,
+                themes: [{ ...gameState.currentRound!.themes[0], questions: [] }]
+              },
               finalRoundData: {
                 ...finalRoundData,
                 bids: {},
@@ -167,6 +171,7 @@ describe("final bid privacy boundaries", () => {
         ]
       ]);
       expect(finalRoundData.bids).toEqual({ 1: 700 });
+      expect(gameState.currentRound!.themes[0].questions).toHaveLength(1);
       expect(finalRoundData.answers[0]).toMatchObject({ answer: "private", choiceOrder: 2 });
       expect(gameState).not.toHaveProperty("secretQuestionData");
       expect(gameState).not.toHaveProperty("answerShowData");

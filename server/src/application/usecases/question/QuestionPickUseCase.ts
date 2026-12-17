@@ -70,6 +70,12 @@ export class QuestionPickUseCase implements GameActionHandler<
       action: QuestionAction.PICK
     });
 
+    // Fetch question data from PackageStore
+    const questionData = QuestionPickLogic.validateQuestionPick(
+      game,
+      await this.packageStore.getQuestionWithTheme(game.id, questionId)
+    );
+
     // The round's time ran out while the board was open: the pick ends the
     // round instead of starting a question, so the game can't get stuck
     if (game.isRoundTimeUp()) {
@@ -79,11 +85,6 @@ export class QuestionPickUseCase implements GameActionHandler<
       return roundEnd;
     }
 
-    // Fetch question data from PackageStore
-    const questionData = QuestionPickLogic.validateQuestionPick(
-      game,
-      await this.packageStore.getQuestionWithTheme(game.id, questionId)
-    );
     if (questionData.question.script) {
       return this.questionScriptService.startPicked(
         game,
