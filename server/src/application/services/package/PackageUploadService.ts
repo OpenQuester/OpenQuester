@@ -7,7 +7,6 @@ import {
   UPLOAD_CHECK_BUDGET_MS
 } from "application/services/package/PackageUploadRefreshGate";
 import { StorageQuotaService } from "application/services/storage/StorageQuotaService";
-import { PACKAGE_DETAILED_RELATIONS, PACKAGE_SELECT_FIELDS } from "domain/constants/package";
 import { UPLOAD_PACKAGE_LINKS_EXPIRES_IN } from "domain/constants/storage";
 import { ClientResponse } from "domain/enums/ClientResponse";
 import { HttpStatus } from "domain/enums/HttpStatus";
@@ -19,7 +18,6 @@ import { type StorageFilename } from "domain/types/file/FileLocation";
 import { PackageRepository } from "infrastructure/database/repositories/PackageRepository";
 import { StorageRepository } from "infrastructure/database/repositories/StorageRepository";
 import type { Package } from "infrastructure/database/models/package/Package";
-import { S3FileUrlBuilder } from "infrastructure/storage/S3FileUrlBuilder";
 import { StorageUtils } from "infrastructure/utils/StorageUtils";
 import { type ILogger } from "shared/logging/ILogger";
 import { LogPrefix } from "shared/logging/LogPrefix";
@@ -53,7 +51,6 @@ export class PackageUploadService {
     private readonly storageQuotaService: StorageQuotaService,
     private readonly packageStorageService: PackageStorageService,
     private readonly refreshGate: PackageUploadRefreshGate,
-    private readonly fileUrlBuilder: S3FileUrlBuilder,
     @inject(DI_TOKENS.Logger) private readonly logger: ILogger
   ) {
     //
@@ -240,8 +237,8 @@ export class PackageUploadService {
   private async getUploadPackage(packageId: number): Promise<Package> {
     const pack = await this.packageRepository.get(
       packageId,
-      [...PACKAGE_SELECT_FIELDS, "upload_started_at"],
-      PACKAGE_DETAILED_RELATIONS
+      ["id", "upload_status", "upload_started_at"],
+      ["author"]
     );
     if (!pack) {
       throw new ClientError(ClientResponse.PACKAGE_NOT_FOUND, HttpStatus.NOT_FOUND);
@@ -257,20 +254,8 @@ export class PackageUploadService {
     if (files.some((file) => !file.verified) || !pack.author) {
       return PackageUploadStatus.UPLOADING;
     }
-    await this.storageQuotaService.assertStoredPackageFits(
-      pack.author,
-      {
-        logo: pack.logoDTO(this.fileUrlBuilder),
-        rounds: pack.rounds.map((round) => ({
-          themes: round.themes.map((theme) => ({
-            questions: theme.questions.map((question) =>
-              question.toDTO(this.fileUrlBuilder, { fetchIds: false })
-            )
-          }))
-        }))
-      },
-      pack.id
-    );
+    const media = await this.packageRepository.getPackageMedia(pack.id);
+    await this.storageQuotaService.assertStoredPackageFits(pack.author, media, pack.id);
     // A concurrent replacement must be checked using its own content and limits.
     return (await this.packageRepository.markUploadReady(pack.id, pack.upload_started_at))
       ? PackageUploadStatus.READY

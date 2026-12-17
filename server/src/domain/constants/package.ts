@@ -1,3 +1,8 @@
+// Count occurrences even when multiple references share the same stored file.
+export const MAX_PACKAGE_ENTRIES = 2_000;
+export const MAX_PACKAGE_QUESTIONS = 1_000;
+export const MAX_PACKAGE_TAGS = 100;
+
 export type PackageSelectField =
   | "id"
   | "title"
