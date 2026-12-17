@@ -77,9 +77,7 @@ export function ActivityPage() {
         <p role="alert" className="text-danger">
           {settings.isError
             ? t("discordActivity.errors.settings")
-            : t(`discordActivity.errors.${error!.code}`, {
-                step: error!.step ? t(`discordActivity.steps.${error!.step}`) : "",
-              })}
+            : t(`discordActivity.errors.${error!.code}`)}
         </p>
         <Button
           variant="primary"

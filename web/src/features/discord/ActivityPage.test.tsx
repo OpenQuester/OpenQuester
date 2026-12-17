@@ -171,14 +171,17 @@ describe("ActivityPage", () => {
     expect(takeJoinIntent("ABCD")).toEqual({ role: "player", password: "pw" });
   });
 
-  it("explains a failed sign-in and retries it", async () => {
-    startActivity.mockRejectedValueOnce(new ActivityError("not_configured"));
+  it.each([
+    [new ActivityError("not_configured"), "This server isn't set up to run as a Discord Activity."],
+    [new ActivityError("auth_failed", "authenticate"), "Couldn't sign in with Discord."],
+    [new ActivityError("timeout", "sign_in"), "Discord sign-in timed out."],
+    [new Error("private-detail"), "Couldn't sign in with Discord."],
+  ] as const)("explains a failed sign-in (%s) and retries it", async (error, message) => {
+    startActivity.mockRejectedValueOnce(error);
     renderPage();
     const user = userEvent.setup();
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "This server isn't set up to run as a Discord Activity.",
-    );
+    expect((await screen.findByRole("alert")).textContent).toBe(message);
     await user.click(screen.getByRole("button", { name: "Try again" }));
 
     expect(await screen.findByRole("button", { name: /Movies/ })).toBeInTheDocument();

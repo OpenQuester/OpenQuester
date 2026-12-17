@@ -1869,8 +1869,8 @@
     "errors": {
       "create": "Не вдалося створити гру. Спробуйте ще раз.",
       "not_configured": "Цей сервер не налаштований для роботи як Discord Activity.",
-      "auth_failed": "Не вдалося увійти через Discord на кроці: {{step}}",
-      "timeout": "Discord не відповів на кроці: {{step}}",
+      "auth_failed": "Не вдалося увійти через Discord.",
+      "timeout": "Час очікування входу через Discord минув.",
       "settings": "Не вдалося зв'язатися з сервером OpenQuester."
     },
     "steps": {
