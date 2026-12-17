@@ -19,6 +19,7 @@ import { TypeOrmLoggerAdapter } from "infrastructure/database/TypeOrmLoggerAdapt
 import { ILogger } from "shared/logging/ILogger";
 import { LogPrefix } from "shared/logging/LogPrefix";
 import { PinoLogger } from "infrastructure/logger/PinoLogger";
+import { socketOriginOptions } from "presentation/realtime/socketOriginOptions";
 import { ServeApi } from "./ServeApi";
 
 // Last-chance shutdown timer for the whole process.
@@ -73,7 +74,6 @@ const main = async () => {
   const env = Environment.getInstance(logger, { overwrite: true });
   env.load();
   const socketOrigins = env.SOCKET_IO_CORS_ORIGINS;
-  const allowAll = socketOrigins.includes("*");
   logger.info(`Allowed CORS origins for socket.io: [${socketOrigins}]`, {
     prefix: LogPrefix.IO_CORS
   });
@@ -86,12 +86,7 @@ const main = async () => {
 
   const httpServer = createServer(app);
   const io = new IOServer(httpServer, {
-    cors: { origin: allowAll ? true : socketOrigins },
-    // WebSocket upgrades need an explicit decision, independent of CORS response headers.
-    allowRequest: (request, callback) => {
-      const origin = request.headers.origin;
-      callback(null, origin === undefined || allowAll || socketOrigins.includes(origin));
-    },
+    ...socketOriginOptions(socketOrigins),
     adapter: createAdapter(redis, sub),
     cookie: true,
     connectTimeout: 45000,
