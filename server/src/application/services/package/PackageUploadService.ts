@@ -125,7 +125,7 @@ export class PackageUploadService {
       const files = await this.storageRepository.getPackageFilenames(packageId);
       return {
         status: PackageUploadStatus.READY,
-        totalFiles: new Set(files.map(StorageUtils.getFileHash)).size,
+        totalFiles: new Set(files.map(StorageUtils.storedFileHash)).size,
         pending: [],
         unchecked: []
       };
