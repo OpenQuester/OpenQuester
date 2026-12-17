@@ -4535,15 +4535,16 @@ export interface components {
             timestamp: string;
             system?: components["schemas"]["SocketIOChatSystemEntry"];
         };
-        /** @description Data sent to subscribed players when a user's information is updated */
+        /** @description Public display profile sent to game participants. */
+        PublicProfile: {
+            id: number;
+            username: string;
+            name: string | null;
+            avatar: string | null;
+        };
+        /** @description Profile change sent to subscribed players and spectators. */
         SocketIOUserChangeEventPayload: {
-            userData: components["schemas"]["ResponseUser"];
-            /**
-             * Format: date-time
-             * @description When the user change occurred
-             * @example 2024-01-01T00:00:00Z
-             */
-            timestamp: string;
+            userData: components["schemas"]["PublicProfile"];
         };
         /**
          * @example game-expiration-warning
