@@ -1153,6 +1153,7 @@
       },
       "patch": {
         "summary": "Update current user",
+        "description": "Selecting an avatar requires a nonempty object in storage. A rejected selection leaves the previous avatar and profile unchanged.",
         "tags": [
           "Users"
         ],
@@ -1173,6 +1174,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseUser"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid user data or missing or empty avatar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Avatar exceeds the image or account limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Avatar verification is temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
                 }
               }
             }

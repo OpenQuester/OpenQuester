@@ -62,8 +62,11 @@ and their existing uploads completed.
 On an upload, previously declared file sizes are confirmed before evaluating
 file and package limits, so that upload uses any newly measured storage sizes.
 
-Avatars (`PATCH /v1/me` with a new avatar) are checked against the picture
-limit and the total using the stored object's real size.
+Every explicit avatar selection in `PATCH /v1/me` requires a fresh storage
+measurement. A missing or empty object returns 400, an unavailable storage
+check returns 503 and exceeding picture or account limits returns 413.
+The previous avatar and its usage remain unchanged on failure. A file row,
+a presigned link or a nightly measurement alone never assigns an avatar.
 Replacement excludes the old avatar's usage, but the old file still counts
 if one of the user's packages references it. The new avatar counts once even
 when it is already used in their packages.
