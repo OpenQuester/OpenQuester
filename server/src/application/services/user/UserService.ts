@@ -164,7 +164,7 @@ export class UserService {
   }
 
   public async getActiveMutedUntil(userId: userId): Promise<string | null> {
-    const mutedUntil = await this.userRepository.getMutedUntilUncached(userId);
+    const mutedUntil = await this.userRepository.getMutedUntil(userId);
 
     return this.toActiveMutedUntil(mutedUntil);
   }
