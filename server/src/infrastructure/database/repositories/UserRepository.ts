@@ -66,7 +66,7 @@ export class UserRepository {
   }
 
   /** Only the public identity shown on a game card may come from the user cache. */
-  public async getDisplayInfo(id: userId): Promise<ShortUserInfo | null> {
+  public async getCreatorForGameList(id: userId): Promise<ShortUserInfo | null> {
     const selectOptions: SelectOptions<User> = { select: ["id", "username"], relations: [] };
     const cached = await this.cache.get(id, selectOptions);
     if (cached) {
@@ -82,7 +82,7 @@ export class UserRepository {
   }
 
   /** Read just the current mute deadline for moderation checks. */
-  public async getMutedUntilUncached(id: userId): Promise<Date | null> {
+  public async getMutedUntil(id: userId): Promise<Date | null> {
     const row = await this.repository
       .createQueryBuilder("user")
       .select("user.muted_until", "mutedUntil")
