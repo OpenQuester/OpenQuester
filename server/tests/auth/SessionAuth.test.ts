@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import {
   afterAll,
   afterEach,
@@ -77,6 +78,15 @@ describe("Session authentication", () => {
     const protectedResponse = await http.get("/v1/me");
     expect(protectedResponse.status).toBe(401);
     expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it("uses the installed catalog for unauthenticated errors without reading other files", async () => {
+    const reads = jest.spyOn(fs.promises, "readFile");
+    for (const language of ["en", "EN-US", "fr, en;q=0.8", "./en", ".//en"]) {
+      const res = await http.get("/v1/me").set("Accept-Language", language).expect(401);
+      expect(res.body.error).toBe("Access denied");
+    }
+    expect(reads).not.toHaveBeenCalled();
   });
 
   it.each([
