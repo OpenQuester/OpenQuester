@@ -243,7 +243,7 @@ function OtherGames({ exclude }: { exclude: string | null }) {
       <h2 id="other-games" className="m-0 font-display text-xl font-bold">
         {t("discordActivity.otherGames")}
       </h2>
-      <form onSubmit={onJoin} className="flex gap-2" noValidate>
+      <form onSubmit={onJoin} className="flex flex-col gap-2 sm:flex-row" noValidate>
         <TextInput
           aria-label={t("discordActivity.gameCode")}
           placeholder={t("discordActivity.gameCode")}
@@ -252,7 +252,7 @@ function OtherGames({ exclude }: { exclude: string | null }) {
             setCode(e.target.value);
             setCodeError(null);
           }}
-          className="min-w-0 flex-1"
+          className="sm:flex-1"
         />
         <Button type="submit" variant="primary">
           {t("discordActivity.joinByCode")}
