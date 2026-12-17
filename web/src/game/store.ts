@@ -289,6 +289,9 @@ function resolvesPending(
   after: GameSession,
 ): boolean {
   if (!pending) return false;
+  if (pending.action === "question-answer" && event.type === "buzzer-false-start") {
+    return event.payload.playerId === pending.playerId;
+  }
   if (event.type === "question-script-state") return true;
   if (pending.action === "user-leave") {
     return event.type === "user-leave" && event.payload.user === pending.playerId;
