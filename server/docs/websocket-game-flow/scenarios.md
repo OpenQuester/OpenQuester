@@ -410,6 +410,12 @@ Events:
 Server behavior:
 
 - Uses the same cleanup pipeline as `user-leave`, so additional phase-dependent cleanup broadcasts may appear.
+- Both moderator and showman kicks clear the matching Redis game binding and remove the socket
+  from the game and peer notification rooms across instances before broadcasting any state
+  changes from the same action. The server sends the two removal notices directly to the
+  authenticated connection. A fresh successful join is required to participate again.
+- Direct chat requires an active, non-banned member and checks the socket binding again when
+  appending to history. A client ignoring the kick cannot continue posting.
 
 Events:
 

@@ -161,13 +161,14 @@ describe("Media Download client-contract departure and restriction scenarios", (
         readyPlayer,
         waitingPlayers: [kickedPlayer]
       } = await preparePartialReadiness(flow);
+      const remainingRecipients = flow.allRecipients.filter((actor) => actor !== kickedPlayer);
       const afterKick = flow.mark();
       const kickProbe = flow.createAcceptedActorActionProbe(
         flow.showman,
         GameActionType.PLAYER_KICK
       );
       const status = flow.waitForMediaDownloadBroadcast(
-        flow.allRecipients,
+        remainingRecipients,
         afterKick,
         expectedStatus(SYSTEM_PLAYER_ID, true, null)
       );
@@ -187,11 +188,20 @@ describe("Media Download client-contract departure and restriction scenarios", (
         SocketIOGameEvents.PLAYER_KICKED,
         afterKick
       );
-      for (const event of [
+      assertExactInboundCounts(
+        flow,
+        remainingRecipients,
         SocketIOGameEvents.MEDIA_DOWNLOAD_STATUS,
-        SocketIOGameEvents.PLAYER_KICKED,
-        SocketIOGameEvents.LEAVE
-      ]) {
+        afterKick,
+        1
+      );
+      flow.assertExactInboundEventCount(
+        kickedPlayer,
+        SocketIOGameEvents.MEDIA_DOWNLOAD_STATUS,
+        afterKick,
+        0
+      );
+      for (const event of [SocketIOGameEvents.PLAYER_KICKED, SocketIOGameEvents.LEAVE]) {
         assertExactInboundCounts(flow, flow.allRecipients, event, afterKick, 1);
       }
       flow.assertNoAdditionalQuestionData(flow.allRecipients, afterKick);

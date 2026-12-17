@@ -143,7 +143,11 @@ export class SocketActionDispatcher {
             this.recordMetrics(entry.event, "success", startTime);
             return;
           }
-          throw new ClientError(ClientResponse.GAME_NOT_FOUND);
+          throw new ClientError(
+            entry.gameIdStrategy === GameIdStrategy.FROM_SESSION
+              ? ClientResponse.NOT_IN_GAME
+              : ClientResponse.GAME_NOT_FOUND
+          );
         }
 
         // 4. Build action

@@ -200,6 +200,25 @@ export class SocketUserDataRepository {
     );
   }
 
+  /** A delayed kick must not detach the account from a different game. */
+  public async clearGameForUser(userId: number, gameId: string): Promise<string | null> {
+    const socketId = await this.redisRepository.eval(
+      `local socket = redis.call('GET', KEYS[1])
+       if not socket then return 0 end
+       local session = ARGV[3] .. socket
+       if redis.call('HGET', session, 'id') ~= ARGV[1] or
+          redis.call('HGET', session, 'gameId') ~= ARGV[2] then return 0 end
+       redis.call('HSET', session, 'gameId', 'null')
+       return socket`,
+      1,
+      this.getUserKey(userId),
+      userId,
+      gameId,
+      `${SOCKET_SESSION_PREFIX}:`
+    );
+    return typeof socketId === "string" ? socketId : null;
+  }
+
   /**
    * Remove socket session and reverse lookup atomically.
    */

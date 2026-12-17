@@ -25,6 +25,7 @@ import {
   type GameJoinOutputData,
   type GameLeaveBroadcastData
 } from "domain/types/socket/events/SocketEventInterfaces";
+import { PlayerGameStatus } from "domain/types/game/PlayerGameStatus";
 import { PlayerRole } from "domain/types/game/PlayerRole";
 import { PackageStore } from "infrastructure/database/repositories/PackageStore";
 import { SocketChatRepository } from "infrastructure/database/repositories/socket/SocketChatRepository";
@@ -167,7 +168,7 @@ export class SocketActionHooks {
     const currentUserId = action.playerId;
 
     const existingPlayerIds = data.players
-      .filter((p) => p.meta.id !== currentUserId)
+      .filter((p) => p.meta.id !== currentUserId && p.status === PlayerGameStatus.IN_GAME)
       .map((p) => p.meta.id);
 
     if (existingPlayerIds.length > 0) {

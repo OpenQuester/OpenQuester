@@ -80,6 +80,47 @@ describe("Typed question script transport", () => {
     });
   });
 
+  it("revokes the final chooser's access before a kick starts the remaining script", () =>
+    suite.scenario(async (scenario) => {
+      const { utils } = suite;
+      utils.packageTransform = (pkg) => {
+        const final = pkg.rounds.find((round) => round.type === "final")!;
+        final.themes = final.themes.slice(0, 2);
+        for (const theme of final.themes) {
+          theme.questions[0].script = {
+            version: 1,
+            steps: [
+              { op: "setAnswerer", mode: "all" },
+              { op: "askAnswer", mode: "direct", durationMs: 15000 }
+            ]
+          };
+        }
+      };
+      const { gameId, showmanSocket, playerSockets, playerUsers } =
+        await utils.setupGameTestEnvironment(suite.userRepo, suite.app, 2, 0, true);
+      await utils.startGame(showmanSocket);
+      const game = await utils.getGameFromGameService(gameId);
+      for (const user of playerUsers) {
+        game.getPlayer(user.id, { fetchDisconnected: false })!.score = 500;
+      }
+      await suite.testUtils.updateGame(game);
+      await utils.progressToNextRound(showmanSocket);
+      const playerId = (await utils.getGameState(gameId))!.currentTurnPlayerId!;
+      const removed = playerSockets[playerUsers.findIndex((user) => user.id === playerId)];
+      const mark = scenario.mark();
+      const next = scenario.waitForEvent(showmanSocket, SocketIOGameEvents.QUESTION_SCRIPT_STATE);
+      scenario.actor(showmanSocket).emit(SocketIOGameEvents.PLAYER_KICKED, { playerId });
+      await next;
+      await scenario.assert.waitForActionsComplete({ gameId });
+      expect((await utils.getSocketUserData(removed))?.gameId).toBeNull();
+      await scenario.assert.noInbound({
+        actor: scenario.actor(removed),
+        event: SocketIOGameEvents.QUESTION_SCRIPT_STATE,
+        afterSequence: mark,
+        durationMs: TEST_TIMEOUTS.SOCKET_NO_EVENT_WAIT_MS
+      });
+    }));
+
   it.each([true, false])("routes final selection with explicit script=%s", async (explicit) => {
     await suite.scenario(async (scenario) => {
       const { utils } = suite;
