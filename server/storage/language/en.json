@@ -132,6 +132,7 @@
   "storage_file_too_large": "This %kind file is %size; the limit for one %kind file is %limit.",
   "storage_package_too_large": "This package's media is %size; the limit for one package is %limit.",
   "storage_quota_exceeded": "This would bring your storage to %size; your limit is %limit. Delete packages you no longer need or ask an admin for more space.",
+  "uploads_pending":"Too many active uploads. Wait for unfinished links to expire and try again.",
   "storage_full": "Storage is full right now, so uploads are paused. Games keep working; please try again later.",
   "storage_sign_in_to_upload": "Sign in to upload files.",
   "storage_sign_in_to_read": "Sign in to open files.",

@@ -1,5 +1,6 @@
-import { Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from "typeorm";
+import { Column, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from "typeorm";
 
+import { bigintNumber } from "infrastructure/database/models/StorageLimit";
 import { File } from "infrastructure/database/models/File";
 import { Package } from "infrastructure/database/models/package/Package";
 import { User } from "infrastructure/database/models/User";
@@ -42,6 +43,10 @@ export class FileUsage implements FileUsageModel {
   })
   @JoinColumn({ name: "user_id" })
   user!: User | undefined;
+
+  /** Approved length for a future resume of this package version. */
+  @Column({ type: "bigint", nullable: true, transformer: bigintNumber })
+  upload_size!: number | null;
 
   public import(data: FileUsageImportData) {
     this.file = data.file;

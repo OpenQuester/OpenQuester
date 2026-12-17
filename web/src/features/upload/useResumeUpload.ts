@@ -50,7 +50,8 @@ export function useResumeUpload(id: number) {
     },
     retry: false,
   });
-  const missing = state.data?.missing ?? [];
+  // A legacy upload without approved lengths needs the original archive.
+  const missing = Object.keys(state.data?.uploadLinks ?? {});
   const stash = useQuery({
     queryKey: ["upload-stash", id, missing],
     enabled: missing.length > 0,

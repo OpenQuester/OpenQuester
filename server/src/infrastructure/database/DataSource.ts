@@ -77,6 +77,8 @@ import { AddQuestionAuthoredContent_0_34_3_1794418572614 as AddQuestionAuthoredC
 import { AddQuestionScript_0_34_4_1794418572615 as AddQuestionScript } from "infrastructure/database/migrations/0.34.4_AddQuestionScript_1794418572615";
 import { CanonicalMediaIdentity_0_34_5_1794418572616 as CanonicalMediaIdentity } from "infrastructure/database/migrations/0.34.5_CanonicalMediaIdentity_1794418572616";
 import { QuestionReport } from "infrastructure/database/models/report/QuestionReport";
+import { UploadReservations_0_34_6_1794418572617 as UploadReservations } from "./migrations/0.34.6_UploadReservations_1794418572617";
+import { UploadReservation } from "infrastructure/database/models/UploadReservation";
 import { StorageLimit } from "infrastructure/database/models/StorageLimit";
 
 function createBootstrapDataSourceLogger(): ILogger {
@@ -181,6 +183,7 @@ export const AppDataSource = new DataSource({
     GameStatistics,
     PlayerGameStats,
     StorageLimit,
+    UploadReservation,
     QuestionReport
   ],
   migrations: [
@@ -230,7 +233,8 @@ export const AppDataSource = new DataSource({
     AddOptionSourceLabel,
     AddQuestionAuthoredContent,
     AddQuestionScript,
-    CanonicalMediaIdentity
+    CanonicalMediaIdentity,
+    UploadReservations
   ],
   poolSize: env.DB_POOL_SIZE,
   migrationsRun: true,

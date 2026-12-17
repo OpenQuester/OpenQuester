@@ -44,7 +44,10 @@ export interface paths {
             };
         };
         put?: never;
-        /** Get link to upload file on server */
+        /**
+         * Reserve a standalone image upload
+         * @description Requires a session, including for guests. The signed PUT requires the exact declared Content-Length, Content-MD5 and If-None-Match: *. A successful PUT does not update the avatar.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -54,9 +57,16 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description Exact number of encoded bytes to upload */
+                        size: number;
+                    };
+                };
+            };
             responses: {
-                /** @description Get link that allows you to put the file */
+                /** @description A link bound to the admitted digest and byte length */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -65,7 +75,7 @@ export interface paths {
                         "application/json": components["schemas"]["FileUploadLinkResponse"];
                     };
                 };
-                /** @description Bad filename */
+                /** @description Invalid digest or missing or invalid byte length */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -83,6 +93,33 @@ export interface paths {
                         "application/json": {
                             error?: string;
                         };
+                    };
+                };
+                /** @description The image or account quota would be exceeded */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
+                    };
+                };
+                /** @description Too many unexpired uploads */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
+                    };
+                };
+                /** @description The storage bucket would exceed its admission limit */
+                507: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
                     };
                 };
             };
@@ -291,7 +328,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Get upload links for every file in `content.json` */
+        /** Save a package and reserve uploads for sized media */
         post: {
             parameters: {
                 query?: never;
@@ -333,6 +370,15 @@ export interface paths {
                         "application/json": {
                             error?: string;
                         };
+                    };
+                };
+                /** @description Too many outstanding upload reservations */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
                     };
                 };
                 /** @description The storage bucket is full; uploads are paused */
@@ -396,7 +442,7 @@ export interface paths {
                 };
             };
         };
-        /** Replace a package's content (author or edit_package permission); returns upload links for its files */
+        /** Replace package content and reserve uploads for sized media */
         put: {
             parameters: {
                 query?: never;
@@ -454,6 +500,15 @@ export interface paths {
                         "application/json": {
                             error?: string;
                         };
+                    };
+                };
+                /** @description Too many outstanding upload reservations */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
                     };
                 };
                 /** @description The storage bucket is full; uploads are paused */
@@ -537,7 +592,7 @@ export interface paths {
         };
         /**
          * Upload state of a package's media
-         * @description For the package author or a user with edit_package. Checks unconfirmed media within the shared verification limits and returns fresh upload links for unconfirmed files. Marks the package ready once every file is confirmed and measured storage quotas pass.
+         * @description For the package author or a user with edit_package. Checks unconfirmed media within the shared verification limits and renews links only for pending files with a positive declared size. Marks the package ready once every file is confirmed and measured storage quotas pass.
          */
         get: {
             parameters: {
@@ -599,7 +654,7 @@ export interface paths {
                         "application/json": components["schemas"]["GeneralErrorResponse"];
                     };
                 };
-                /** @description An upload check is active or cooling down for this package, or its content changed during the check. */
+                /** @description An upload check is active or cooling down, the content changed, or the account has too many outstanding uploads. Only transient check failures include Retry-After. */
                 429: {
                     headers: {
                         "Retry-After"?: number;
@@ -3331,7 +3386,7 @@ export interface components {
         PermissionName: "get_all_users" | "get_another_user" | "change_another_user" | "delete_another_user" | "delete_file" | "delete_package" | "edit_package" | "manage_permissions" | "admin_panel_access" | "view_system_health" | "view_users_info" | "ban_users" | "mute_player" | "view_system_logs" | "manage_games" | "manage_storage";
         PackageCreationInput: {
             content: components["schemas"]["PackageCreateInputData"];
-            /** @description Bytes of each media file, keyed by MD5. Checked against the uploader's storage limits before any upload link is issued; files already stored use their recorded size. */
+            /** @description Exact lengths keyed by MD5. Only positive lengths can receive a signed PUT. Missing or zero sizes can reference existing objects but cannot authorize a new upload. */
             fileSizes?: {
                 [key: string]: number;
             };
@@ -3864,7 +3919,7 @@ export interface components {
             id: number;
             /**
              * @example {
-             *       "uniqueIdentifier": "https://example.com/upload/file.jpg"
+             *       "d41d8cd98f00b204e9800998ecf8427e": "https://example.com/upload/file.jpg"
              *     }
              */
             uploadLinks: {
@@ -6347,7 +6402,7 @@ export interface components {
             missing: string[];
             /** @description Subset of missing whose presence is unknown due to a timeout or storage error. Omitted when every check completed. */
             unchecked?: string[];
-            /** @description A fresh presigned PUT link per missing MD5 */
+            /** @description Length-bound PUT links for the subset of missing files with a size declared on this package version. */
             uploadLinks: {
                 [key: string]: string;
             };

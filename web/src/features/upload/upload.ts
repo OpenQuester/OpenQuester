@@ -229,6 +229,8 @@ export async function getUploadState(id: number, signal?: AbortSignal): Promise<
       return unwrap(Promise.resolve(result));
     }
     const retryAfter = response.headers.get("Retry-After");
+    // Only retry a 429 when the server gives a delay. Reservation limits have none.
+    if (response.status === 429 && retryAfter === null) return unwrap(Promise.resolve(result));
     // Only retry short delta-seconds automatically. Other directives need a manual retry.
     if (retryAfter !== null && (!/^\d+$/.test(retryAfter) || Number(retryAfter) > 5)) {
       return unwrap(Promise.resolve(result));
@@ -397,16 +399,21 @@ export async function resumeFromFile(
   const covered = (files: Map<string, MediaFile>) =>
     state.missing.every((m) => files.has(m) || unchecked.has(m));
   const files = new Map([...(await loadStash(id, state.missing)), ...parsed.files]);
-  if (state.status === "ready" || covered(files)) return resumeWithState(state, files, onProgress);
+  // A digest match alone cannot resume an old upload with no approved length.
+  // Keep the source fingerprint check below before replacing any content.
+  const hasLinks = state.missing.every((md5) => state.uploadLinks[md5] || unchecked.has(md5));
+  if (state.status === "ready" || (hasLinks && covered(files))) {
+    return resumeWithState(state, files, onProgress);
+  }
 
   let source = parsed;
-  if (parsed.files.size > 0) {
+  if (!covered(files) && parsed.files.size > 0) {
     const { optimizePackage } = await import("./optimize/index");
     source = (
       await optimizePackage(parsed, (p) => onProgress({ ...idle("optimizing"), optimize: p }))
     ).parsed;
     for (const [md5, f] of source.files) files.set(md5, f);
-    if (covered(files)) return resumeWithState(state, files, onProgress);
+    if (hasLinks && covered(files)) return resumeWithState(state, files, onProgress);
   }
 
   // Saving again replaces the whole package: only from the file it came from

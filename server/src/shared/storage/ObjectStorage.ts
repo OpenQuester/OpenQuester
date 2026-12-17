@@ -1,10 +1,8 @@
-export interface PresignedUrlRequest {
-  operation: "PUT" | "GET";
+export type PresignedUrlRequest = {
   bucket: string;
   key: string;
   expiresInSeconds: number;
-  contentMd5Hex?: string;
-}
+} & ({ operation: "PUT"; contentMd5Hex: string; contentLength: number } | { operation: "GET" });
 
 export interface ObjectStoragePutRequest {
   bucket: string;

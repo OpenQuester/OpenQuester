@@ -70,7 +70,30 @@ a presigned link or a nightly measurement alone never assigns an avatar.
 Replacement excludes the old avatar's usage, but the old file still counts
 if one of the user's packages references it. The new avatar counts once even
 when it is already used in their packages.
-`POST /v1/files/{filename}` needs a session (guests included).
+
+## Upload reservations
+
+`POST /v1/files/{filename}` requires a session (guests included) and a JSON
+body with a positive integer `size` in bytes. Use the final encoded length.
+This standalone route applies the account's image limit. Package create and
+replacement use `fileSizes` and persist each approved length on that package's
+usage for resume. A missing or zero length yields no PUT grant.
+
+Migration 0.34.6 adds `upload_reservation` and `file_usage.upload_size`.
+Before signing, a PostgreSQL transaction serializes admission to the shared
+bucket. It charges the maximum of referenced and reserved bytes for each
+digest once per account and once globally. Editing another author's package
+charges the author. A refused budget rolls back the associated writes.
+The account can have up to 16 standalone and 2,000 total unexpired distinct
+digests (two full packages). Renewing a digest reuses its slot. Admission
+returns 413 for size limits, 429 for the count limit and 507 for the bucket.
+
+PUT signatures bind Content-Length, Content-MD5 and If-None-Match. Links
+last at most two hours. An accepted object replaces the pending charge for
+the same digest. A live link remains accounted for if its original reference
+is removed. Every five minutes the upload job releases up to 1,000 expired
+reservations and passes abandoned files through the shared cleanup checks.
+Drain existing unsigned-length links before relying on the new limits.
 
 Clients that send no `fileSizes` are checked with the
 sizes already known at creation. Before new or replaced content becomes
@@ -81,10 +104,7 @@ declarations cannot make over-quota content playable. The upload state
 endpoint returns 413 (or 507 for the bucket) until it fits. Game creation and
 package changes return 409 while the saved status is uploading.
 
-This is an acceptance limit, not an S3 transfer limit: presigned PUTs and the
-generic file endpoint can still receive bytes before they are checked.
-Rejected packages remain `uploading` and retain their references until edited
-or deleted. Existing ready packages and running games are not revalidated.
+Existing ready packages and running games are not revalidated.
 
 ## Cleanup
 

@@ -12,6 +12,7 @@ import { container } from "tsyringe";
 import { In, type DataSource, type Repository } from "typeorm";
 
 import { CanonicalMediaIdentity_0_34_5_1794418572616 } from "infrastructure/database/migrations/0.34.5_CanonicalMediaIdentity_1794418572616";
+import { UploadReservations_0_34_6_1794418572617 } from "infrastructure/database/migrations/0.34.6_UploadReservations_1794418572617";
 import { CronJobFactory } from "application/factories/CronJobFactory";
 import { GuestCleanupJob } from "application/jobs/GuestCleanupJob";
 import { StorageCleanupService } from "application/services/storage/StorageCleanupService";
@@ -31,6 +32,7 @@ import { StorageRepository } from "infrastructure/database/repositories/StorageR
 import { Package } from "infrastructure/database/models/package/Package";
 import { StorageLimit } from "infrastructure/database/models/StorageLimit";
 import { User } from "infrastructure/database/models/User";
+import { UploadReservation } from "infrastructure/database/models/UploadReservation";
 import { FileUsage } from "infrastructure/database/models/FileUsage";
 import { GameStatistics } from "infrastructure/database/models/statistics/GameStatistics";
 import { PlayerGameStats } from "infrastructure/database/models/statistics/PlayerGameStats";
@@ -115,6 +117,38 @@ describe("Storage limits", () => {
 
   const upload = (cookie: string, content: PackageDTO, fileSizes: Record<string, number>) =>
     http.post("/v1/packages").send({ content, fileSizes }).set("Cookie", cookie);
+
+  it("migrates pending package lengths without treating verified media as a grant", async () => {
+    const { user, cookie } = await testUtils.createAndLoginUser(`storage_upgrade_${Date.now()}`);
+    const pending = md5(15);
+    const verified = md5(16);
+    const saved = await upload(cookie, packageWith(user, [pending, verified]), {
+      [pending]: 100,
+      [verified]: 200
+    });
+    expect(saved.status).toBe(200);
+    await fileRepo.update({ filename: verified }, { size_verified_at: new Date() });
+
+    const migration = new UploadReservations_0_34_6_1794418572617();
+    const runner = dataSource.createQueryRunner();
+    await runner.startTransaction();
+    try {
+      await migration.down(runner);
+      await migration.up(runner);
+      const usages = await runner.manager.find(FileUsage, {
+        where: { package: { id: saved.body.id } },
+        relations: { file: true }
+      });
+      expect(Object.fromEntries(usages.map((u) => [u.file.filename, u.upload_size]))).toEqual({
+        [pending]: 100,
+        [verified]: null
+      });
+      expect(await runner.manager.count(UploadReservation)).toBe(0);
+    } finally {
+      await runner.rollbackTransaction();
+      await runner.release();
+    }
+  });
 
   it("reports usage and the group's limits", async () => {
     const { user, cookie } = await testUtils.createAndLoginUser(`storage_me_${Date.now()}`);
@@ -662,13 +696,23 @@ describe("Storage limits", () => {
     expect(await quota.getUserFiles(other.user.id)).toEqual([{ filename, size: 100 }]);
 
     await http.delete(`/v1/packages/${second.body.id}`).set("Cookie", other.cookie).expect(200);
-    await http.post(`/v1/files/${filename.toUpperCase()}`).set("Cookie", other.cookie).expect(200);
+    await http
+      .post(`/v1/files/${filename.toUpperCase()}`)
+      .set("Cookie", other.cookie)
+      .send({ size: 100 })
+      .expect(200);
     expect(await fileRepo.count()).toBe(1);
     await fileRepo.update({ filename }, { created_at: new Date(0) });
     await container.resolve(StorageCleanupService).removeAllUnused();
     expect(deleted).not.toHaveBeenCalled();
     expect(await fileRepo.countBy({ filename })).toBe(1);
     await http.delete(`/v1/packages/${first.body.id}`).set("Cookie", owner.cookie).expect(200);
+    expect(deleted).not.toHaveBeenCalled();
+    expect(await fileRepo.countBy({ filename })).toBe(1);
+    await dataSource
+      .getRepository(UploadReservation)
+      .update({ filename }, { expires_at: new Date(0) });
+    await container.resolve(StorageCleanupService).removeExpiredUploads();
     expect(deleted).toHaveBeenCalledWith("test-bucket", [`a/aa/${filename}`]);
   });
 
@@ -835,6 +879,134 @@ describe("Storage limits", () => {
     }
   );
 
+  it("reserves standalone PUT bytes before signing and serializes concurrent guest requests", async () => {
+    const guest = await http.post("/v1/auth/guest").send({ username: "Uploader" }).expect(200);
+    await limitRepo.save(
+      limitRepo.create({ group: StorageGroup.GUEST, user_quota_bytes: 150, image_bytes: 120 })
+    );
+    const send = (name: string, size?: number) =>
+      http
+        .post("/v1/files/" + name)
+        .set("Cookie", guest.headers["set-cookie"])
+        .send({ size });
+    const sign = jest.spyOn(container.resolve(S3ObjectStorage), "generatePresignedUrl");
+    await send(md5(240)).expect(400);
+    await send(md5(240), 0).expect(400);
+    await send(md5(240), 121).expect(413);
+    expect(sign).not.toHaveBeenCalled();
+    const grants = await Promise.all([send(md5(240), 100), send(md5(241), 100)]);
+    expect(grants.map((r) => r.status).sort()).toEqual([200, 413]);
+    const link = grants.find((r) => r.status === 200)!.body.url;
+    const signed = new URL(link).searchParams.get("X-Amz-SignedHeaders")!.split(";");
+    expect(signed).toEqual(
+      expect.arrayContaining(["content-length", "content-md5", "if-none-match"])
+    );
+    expect(sign).toHaveBeenCalledTimes(1);
+    expect(sign).toHaveBeenCalledWith(expect.objectContaining({ contentLength: 100 }));
+    expect(await fileRepo.count()).toBe(1);
+    const existing = (await fileRepo.find())[0].filename;
+    await send(existing, 100).expect(200);
+    const env = Environment.getInstance(container.resolve<ILogger>(DI_TOKENS.Logger));
+    const previous = env.S3_BUCKET_QUOTA_BYTES;
+    try {
+      env.S3_BUCKET_QUOTA_BYTES = 130;
+      await send(md5(242), 30).expect(507);
+    } finally {
+      env.S3_BUCKET_QUOTA_BYTES = previous;
+    }
+  });
+
+  it("releases expired staging slots and deletes only abandoned files", async () => {
+    const { cookie, user } = await testUtils.createAndLoginUser(`limits_stage_${Date.now()}`);
+    const request = (index: number) =>
+      http
+        .post("/v1/files/" + md5(index))
+        .set("Cookie", cookie)
+        .send({ size: 10 });
+    const storage = container.resolve(S3ObjectStorage);
+    jest.spyOn(storage, "headObject").mockResolvedValue({ size: 10 });
+    const remove = jest.spyOn(storage, "deleteObjects").mockResolvedValue({ errors: [] });
+    for (let i = 1; i <= 16; i++) await request(i).expect(200);
+    await request(17).expect(429);
+    await http
+      .patch("/v1/me")
+      .set("Cookie", cookie)
+      .send({ avatar: md5(1) })
+      .expect(200);
+    const reservations = dataSource.getRepository(UploadReservation);
+    await reservations.update({ user_id: user.id }, { expires_at: new Date(0) });
+    await container.resolve(StorageCleanupService).removeExpiredUploads();
+    expect(await reservations.count()).toBe(0);
+    expect(await fileRepo.count()).toBe(1);
+    expect(await fileRepo.countBy({ filename: md5(1) })).toBe(1);
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(remove.mock.calls[0][1]).toHaveLength(15);
+    await request(17).expect(200);
+  });
+
+  it("includes staged bytes when a package reuses only verified files", async () => {
+    const { user, cookie } = await testUtils.createAndLoginUser(`reuse_${Date.now()}`);
+    await limitRepo.update({ group: StorageGroup.USER }, { user_quota_bytes: 150 });
+    await http
+      .post("/v1/files/" + md5(300))
+      .set("Cookie", cookie)
+      .send({ size: 100 })
+      .expect(200);
+    const name = md5(301);
+    await fileRepo.insert({
+      filename: name,
+      path: "a/aa/",
+      source: FileSource.S3,
+      created_at: new Date(),
+      size: 100,
+      size_verified_at: new Date()
+    });
+    await upload(cookie, packageWith(user, [name]), {}).expect(413);
+    expect(await packageRepo.count()).toBe(0);
+  });
+
+  it("does not issue unknown-length grants on create, replacement or resume", async () => {
+    const { user, cookie } = await testUtils.createAndLoginUser(`grant_${Date.now()}`);
+    const filename = md5(244);
+    const content = packageWith(user, [filename]);
+    const storage = container.resolve(S3ObjectStorage);
+    jest.spyOn(storage, "headObject").mockResolvedValue(null);
+    const sign = jest.spyOn(storage, "generatePresignedUrl");
+    const create = await http
+      .post("/v1/packages")
+      .set("Cookie", cookie)
+      .send({ content })
+      .expect(200);
+    const url = "/v1/packages/" + create.body.id;
+    expect(create.body.uploadLinks).toEqual({});
+    const replace = await http
+      .put(url)
+      .set("Cookie", cookie)
+      .send({ content, fileSizes: { [filename]: 0 } })
+      .expect(200);
+    expect(replace.body.uploadLinks).toEqual({});
+    const pending = await http
+      .get(url + "/upload")
+      .set("Cookie", cookie)
+      .expect(200);
+    expect(pending.body.missing).toEqual([filename]);
+    expect(pending.body.uploadLinks).toEqual({});
+    expect(sign).not.toHaveBeenCalled();
+    const saved = await http
+      .put(url)
+      .set("Cookie", cookie)
+      .send({ content, fileSizes: { [filename]: 90 } })
+      .expect(200);
+    expect(Object.keys(saved.body.uploadLinks)).toEqual([filename]);
+    const resumed = await http
+      .get(url + "/upload")
+      .set("Cookie", cookie)
+      .expect(200);
+    expect(Object.keys(resumed.body.uploadLinks)).toEqual([filename]);
+    expect(sign).toHaveBeenCalledTimes(2);
+    expect(sign).toHaveBeenCalledWith(expect.objectContaining({ contentLength: 90 }));
+  });
+
   it("accepts only a stored avatar within both image and account budgets", async () => {
     const { user, cookie } = await testUtils.createAndLoginUser(`avatar_verify_${Date.now()}`);
     const filename = md5(220);
@@ -849,6 +1021,7 @@ describe("Storage limits", () => {
     for (const name of [previous, filename]) {
       await http
         .post("/v1/files/" + name)
+        .send({ size: name === previous ? 75 : 2000 })
         .set("Cookie", cookie)
         .expect(200);
     }

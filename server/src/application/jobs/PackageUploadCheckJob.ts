@@ -1,4 +1,5 @@
 import { BaseCronJob } from "application/jobs/BaseCronJob";
+import type { StorageCleanupService } from "application/services/storage/StorageCleanupService";
 import type { PackageUploadService } from "application/services/package/PackageUploadService";
 import type { RedisService } from "application/services/redis/RedisService";
 import { PackageUploadCheckDeferredError } from "domain/errors/PackageUploadCheckDeferredError";
@@ -25,6 +26,7 @@ export class PackageUploadCheckJob extends BaseCronJob {
     logger: ILogger,
     private readonly packageUploadService: PackageUploadService,
     private readonly redis: RedisService,
+    private readonly cleanup: StorageCleanupService,
     public readonly cronExpression: string
   ) {
     super(logger);
@@ -32,6 +34,7 @@ export class PackageUploadCheckJob extends BaseCronJob {
 
   protected async run(): Promise<void> {
     const deadline = performance.now() + RUN_BUDGET_MS;
+    await this.cleanup.removeExpiredUploads();
     const since = new Date(Date.now() - RECENT_MS);
     const cursor = Number(await this.redis.get(CURSOR_KEY)) || 0;
     let ids = await this.packageUploadService.getUploadingSince(since, BATCH, cursor);

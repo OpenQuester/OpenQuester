@@ -1,6 +1,7 @@
 import { inject, singleton } from "tsyringe";
 
 import { DI_TOKENS } from "shared/di/tokens";
+import { UPLOAD_PACKAGE_LINKS_EXPIRES_IN } from "domain/constants/storage";
 import { staffRoleOf, StaffRole } from "domain/constants/staffRoles";
 import { ClientError } from "domain/errors/ClientError";
 import { ClientResponse } from "domain/enums/ClientResponse";
@@ -17,6 +18,7 @@ import {
   StorageGroup,
   type StorageGroupLimits,
   type StorageLimits,
+  type UploadPlan,
   type StorageQuotaUser
 } from "domain/types/storage/StorageTypes";
 import { StorageLimit } from "infrastructure/database/models/StorageLimit";
@@ -128,11 +130,12 @@ export class StorageQuotaService {
    * the sizes the client sent; files already in storage use their known size.
    */
   public async assertPackageFits(
-    user: StorageQuotaUser,
+    user: StorageQuotaUser & { id: number },
     content: PackageDTO,
     declaredFileSizes: ClientFileSizes | undefined,
-    replacePackageId?: number
-  ): Promise<Map<string, number>> {
+    replacePackageId?: number,
+    expiresIn = UPLOAD_PACKAGE_LINKS_EXPIRES_IN
+  ): Promise<UploadPlan> {
     const fileKinds = PackageMediaLogic.collectFiles(content);
     if (fileKinds.size > MAX_PACKAGE_MEDIA_FILES) {
       throw new ClientError(ClientResponse.PACKAGE_MEDIA_FILE_LIMIT, HttpStatus.PAYLOAD_TOO_LARGE, {
@@ -141,10 +144,8 @@ export class StorageQuotaService {
       });
     }
 
-    if (user.id) {
-      // Use the storage-confirmed sizes in this upload's file/package checks too.
-      await this.verifyUserFiles(user.id);
-    }
+    // Use the storage-confirmed sizes in this upload's file/package checks too.
+    await this.verifyUserFiles(user.id);
 
     const filenames = [...fileKinds.keys()];
     const knownSizes = await this.storageRepository.getSizeRecords(filenames);
@@ -155,7 +156,7 @@ export class StorageQuotaService {
       const digest = mediaDigest(name);
       declared.set(digest, Math.max(declared.get(digest) ?? 0, bytes));
     }
-    const unverifiedFileSizes = new Map<string, number>();
+    const requested = new Map<string, number>();
     for (const filename of filenames) {
       const known = knownSizes.get(filename);
       const incoming = declared.get(filename);
@@ -165,17 +166,72 @@ export class StorageQuotaService {
       }
       const size = Math.max(known?.size ?? 0, incoming);
       sizes.set(filename, size);
-      if (!known || size > known.size) unverifiedFileSizes.set(filename, size);
+      if (incoming > 0) requested.set(filename, incoming);
     }
 
-    await this.assertSizesFit(user, fileKinds, sizes, replacePackageId);
+    const budget = await this.assertSizesFit(user, fileKinds, sizes, replacePackageId);
+    return this.uploadPlan(user.id, budget, requested, expiresIn);
+  }
 
-    return unverifiedFileSizes;
+  /** The transactional reservation checks these limits again with outstanding links included. */
+  private uploadPlan(
+    userId: number,
+    { group, limits }: EffectiveStorageLimits,
+    sizes: Map<string, number>,
+    expiresIn: number
+  ): UploadPlan {
+    const bucket = this.env.S3_BUCKET_QUOTA_BYTES;
+    return {
+      userId,
+      sizes,
+      accountLimit: limits.userQuotaBytes,
+      bucketLimit:
+        bucket && group !== StorageGroup.ADMIN ? Math.floor(bucket * BUCKET_HARD_SHARE) : null,
+      expiresAt: new Date(Date.now() + expiresIn * 1000)
+    };
+  }
+
+  public async planImageUpload(
+    user: StorageQuotaUser & { id: number },
+    filename: string,
+    size: number,
+    expiresIn: number
+  ): Promise<UploadPlan> {
+    const budget = await this.getLimitsFor(user);
+    this.assertImageLimit(budget.limits, size);
+    return this.uploadPlan(user.id, budget, new Map([[filename, size]]), expiresIn);
+  }
+
+  private assertImageLimit(limits: StorageLimits, size: number): void {
+    if (limits.imageBytes !== null && size > limits.imageBytes) {
+      throw new ClientError(ClientResponse.STORAGE_FILE_TOO_LARGE, HttpStatus.PAYLOAD_TOO_LARGE, {
+        kind: "image",
+        size: ByteUtils.format(size),
+        limit: ByteUtils.format(limits.imageBytes)
+      });
+    }
+  }
+
+  public async planResume(
+    user: StorageQuotaUser & { id: number },
+    media: PackageFileDTO[],
+    packageId: number,
+    requested: Map<string, number>
+  ): Promise<UploadPlan> {
+    const kinds = PackageMediaLogic.fileKinds(media);
+    const sizes = await this.storageRepository.getSizes([...kinds.keys()]);
+    for (const [name, bytes] of requested) {
+      if (!kinds.has(name))
+        throw new ClientError(ClientResponse.INVALID_INPUT, HttpStatus.CONFLICT);
+      sizes.set(name, Math.max(sizes.get(name) ?? 0, bytes));
+    }
+    const budget = await this.assertSizesFit(user, kinds, sizes, packageId);
+    return this.uploadPlan(user.id, budget, requested, UPLOAD_PACKAGE_LINKS_EXPIRES_IN);
   }
 
   /** Final acceptance uses only sizes confirmed by storage, never declarations. */
   public async assertStoredPackageFits(
-    user: StorageQuotaUser,
+    user: StorageQuotaUser & { id: number },
     media: PackageFileDTO[],
     packageId: number
   ): Promise<void> {
@@ -191,16 +247,13 @@ export class StorageQuotaService {
   }
 
   private async assertSizesFit(
-    user: StorageQuotaUser,
+    user: StorageQuotaUser & { id: number },
     fileKinds: Map<string, Set<PackageFileType>>,
     sizes: Map<string, number>,
     replacePackageId?: number
-  ): Promise<void> {
-    if (!user.id) {
-      return;
-    }
-
-    const { limits } = await this.getLimitsFor(user);
+  ): Promise<EffectiveStorageLimits> {
+    const budget = await this.getLimitsFor(user);
+    const { limits } = budget;
 
     for (const [filename, kinds] of fileKinds) {
       const size = sizes.get(filename);
@@ -249,7 +302,8 @@ export class StorageQuotaService {
       }
     }
 
-    await this.assertBucketHasRoom(user, [...fileKinds.keys()], sizes);
+    await this.assertBucketHasRoom(budget.group, [...fileKinds.keys()], sizes);
+    return budget;
   }
 
   /**
@@ -276,14 +330,7 @@ export class StorageQuotaService {
       throw new ClientError(ClientResponse.NO_AVATAR, HttpStatus.BAD_REQUEST);
     }
     const { limits } = await this.getLimitsFor(user);
-    if (limits.imageBytes !== null && size > limits.imageBytes) {
-      throw new ClientError(ClientResponse.STORAGE_FILE_TOO_LARGE, HttpStatus.PAYLOAD_TOO_LARGE, {
-        kind: "image",
-        size: ByteUtils.format(size),
-        limit: ByteUtils.format(limits.imageBytes)
-      });
-    }
-
+    this.assertImageLimit(limits, size);
     if (limits.userQuotaBytes !== null) {
       const files = await this.storageRepository.getUserFiles(user.id, undefined, replacedFilename);
       const used =
@@ -301,12 +348,12 @@ export class StorageQuotaService {
   }
 
   private async assertBucketHasRoom(
-    user: StorageQuotaUser,
+    group: StorageGroup,
     filenames: string[],
     sizes: Map<string, number>
   ): Promise<void> {
     const quota = this.env.S3_BUCKET_QUOTA_BYTES;
-    if (!quota || (await this.getLimitsFor(user)).group === StorageGroup.ADMIN) {
+    if (!quota || group === StorageGroup.ADMIN) {
       return;
     }
 

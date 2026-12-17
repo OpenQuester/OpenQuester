@@ -2,7 +2,6 @@ import { inject, singleton } from "tsyringe";
 
 import { DI_TOKENS } from "shared/di/tokens";
 import { type S3Context } from "domain/types/file/S3Context";
-import { type StorageFilename } from "domain/types/file/FileLocation";
 import { type ILogger } from "shared/logging/ILogger";
 import { LogPrefix } from "shared/logging/LogPrefix";
 import { type ObjectStorage } from "shared/storage/ObjectStorage";
@@ -21,34 +20,6 @@ export class PackageStorageService {
     @inject(DI_TOKENS.Logger) private readonly logger: ILogger
   ) {
     //
-  }
-
-  /**
-   * Generate upload links for files declared by an uploaded package.
-   */
-  public async generateUploadLinks(
-    files: StorageFilename[],
-    expiresIn: number
-  ): Promise<Record<string, string>> {
-    const links: Record<string, string> = {};
-
-    for (const file of files) {
-      const filename = StorageUtils.getFileHash(file.filename);
-      if (links[filename] !== undefined) {
-        continue;
-      }
-
-      links[filename] = await this.objectStorage.generatePresignedUrl({
-        operation: "PUT",
-        bucket: this.s3Context.bucket,
-        // Older rows can contain a path built from an uppercase hash or a filename with an extension.
-        key: StorageUtils.parseFilePath(file.filename),
-        expiresInSeconds: expiresIn,
-        contentMd5Hex: filename
-      });
-    }
-
-    return links;
   }
 
   /**

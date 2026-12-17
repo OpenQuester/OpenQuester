@@ -75,6 +75,7 @@ export class CronJobFactory {
       this.logger,
       this.packageUploadService,
       this.redis,
+      this.storageCleanupService,
       CRON_EXP_EVERY_5_MINUTES
     );
   }
