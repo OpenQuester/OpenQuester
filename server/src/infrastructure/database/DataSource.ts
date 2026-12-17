@@ -149,8 +149,8 @@ try {
     prefix: LogPrefix.SERVER,
     message
   });
-  // Bravely exit from process since it's migration process created by TypeORM
-  process.exit(0);
+  // Propagate invalid startup configuration to the server or migration runner.
+  throw err;
 }
 
 /** TypeORM's data source. Used for all DB operations */

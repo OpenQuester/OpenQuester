@@ -6,11 +6,8 @@ import helmet from "helmet";
 import Redis from "ioredis";
 
 import { ApiContext } from "shared/context/ApiContext";
-import { ClientError } from "domain/errors/ClientError";
-import {
-  DISCORD_ACTIVITY_FRAME_ANCESTORS,
-  getDiscordActivityOrigin
-} from "domain/constants/discord";
+import { HttpStatus } from "domain/enums/HttpStatus";
+import { DISCORD_ACTIVITY_FRAME_ANCESTORS } from "domain/constants/discord";
 import { EnvType } from "shared/config/Environment";
 import { LogPrefix } from "shared/logging/LogPrefix";
 import { verifySession } from "presentation/middleware/authMiddleware";
@@ -20,35 +17,38 @@ import { performanceLogMiddleware } from "presentation/middleware/log/performanc
 import { metricsMiddleware } from "presentation/middleware/metricsMiddleware";
 import { MetricsService } from "application/services/metrics/MetricsService";
 
-const CORS_PREFIX = LogPrefix.CORS;
-
 export class MiddlewareController {
-  private readonly allowedHosts: string[];
-  private readonly allOriginsAllowed: boolean = false;
-
   constructor(
     private readonly ctx: ApiContext,
     private readonly redisClient: Redis,
     private readonly metricsService: MetricsService
   ) {
-    // The Discord Activity calls the API from its own discordsays.com origin
-    this.allowedHosts = this.ctx.env.DISCORD_ACTIVITY_ENABLED
-      ? [...this.ctx.env.CORS_ORIGINS, getDiscordActivityOrigin(this.ctx.env.DISCORD_CLIENT_ID)]
-      : this.ctx.env.CORS_ORIGINS;
-
-    ctx.logger.info(`Allowed CORS origins for current instance: [${this.allowedHosts}]`, {
-      prefix: CORS_PREFIX
+    ctx.logger.info(`Allowed CORS origins for current instance: [${ctx.env.CORS_ORIGINS}]`, {
+      prefix: LogPrefix.CORS
     });
-
-    if (this.allowedHosts.some((host) => host === "*")) {
-      this.allOriginsAllowed = true;
-      ctx.logger.warn("Current instance's CORS allows all origins !!", {
-        prefix: CORS_PREFIX
-      });
-    }
   }
 
   public async initialize() {
+    const origins = this.ctx.env.CORS_ORIGINS;
+    const allowAll = origins.includes("*");
+    // CORS headers alone cannot stop a cookie-authenticated mutation.
+    // Pages validates Origin before stripping it. Native clients also omit it.
+    this.ctx.app.use((req: Request, res: Response, next: NextFunction) => {
+      const origin = req.get("Origin");
+      const foreignOrigin = origin !== undefined && !allowAll && !origins.includes(origin);
+      const site = req.get("Sec-Fetch-Site");
+      const foreignNavigation =
+        origin === undefined && (site === "cross-site" || site === "same-site");
+      // The logout route also changes state on GET and Express's implicit HEAD.
+      const changesState =
+        !["GET", "HEAD", "OPTIONS"].includes(req.method) ||
+        /^\/v1\/auth\/logout\/?$/i.test(req.path);
+      if (foreignOrigin || (foreignNavigation && changesState)) {
+        res.sendStatus(HttpStatus.FORBIDDEN);
+        return;
+      }
+      next();
+    });
     this.ctx.app.use(express.json({ limit: "800kb" }));
     this.ctx.app.use(express.urlencoded({ limit: "800kb", extended: true }));
 
@@ -92,30 +92,7 @@ export class MiddlewareController {
     this.ctx.app.use(
       cors({
         credentials: true,
-        origin: (origin, callback) => {
-          if (this.allOriginsAllowed || !origin) {
-            return callback(null, true);
-          }
-
-          try {
-            const domain = new URL(origin).hostname;
-
-            const isOriginAllowed = this.allowedHosts.some(
-              (allowedHost) =>
-                domain === allowedHost ||
-                domain.endsWith(`.${allowedHost}`) ||
-                origin === allowedHost
-            );
-
-            if (isOriginAllowed) {
-              return callback(null, origin);
-            }
-
-            return callback(new ClientError(`CORS policy: Origin '${origin}' is not allowed`));
-          } catch {
-            return callback(new ClientError("CORS policy: Invalid origin provided"));
-          }
-        },
+        origin: allowAll ? true : origins,
         methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allowedHeaders: ["Content-Type", "Authorization"]
       })
@@ -144,7 +121,7 @@ export class MiddlewareController {
         cookie: {
           secure: isProd,
           maxAge: this.ctx.env.SESSION_MAX_AGE,
-          sameSite: isProd ? "none" : "lax",
+          sameSite: this.ctx.env.SESSION_SAME_SITE,
           domain: this.ctx.env.API_DOMAIN
         }
       })
