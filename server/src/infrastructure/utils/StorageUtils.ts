@@ -15,10 +15,14 @@ export class StorageUtils {
     return this.pathForHex(this.getFileHash(filename));
   }
 
-  /** Read-only URL compatibility for legacy hex names outside the migration. */
-  public static storedFilePath(filename: string): string {
+  /** Read-only compatibility for legacy hex names outside the migration. */
+  public static storedFileHash(filename: string): string {
     const hex = /^([a-f0-9]+)(?:\.[^.]*)?$/i.exec(filename)?.[1];
-    return hex ? this.pathForHex(hex.toLowerCase()) : this.parseFilePath(filename);
+    return hex ? hex.toLowerCase() : mediaDigest(filename);
+  }
+
+  public static storedFilePath(filename: string): string {
+    return this.pathForHex(this.storedFileHash(filename));
   }
 
   private static pathForHex(filename: string): string {
