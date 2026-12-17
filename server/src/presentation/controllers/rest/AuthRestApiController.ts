@@ -43,6 +43,7 @@ import { discordActivityLoginScheme } from "presentation/schemes/discord/discord
 import { asyncHandler } from "presentation/middleware/asyncHandlerMiddleware";
 import { guestLoginScheme, socketAuthScheme } from "presentation/schemes/auth/authSchemes";
 import { RequestDataValidator } from "presentation/schemes/RequestDataValidator";
+import { claimSocket } from "presentation/realtime/socketAuthentication";
 
 export class AuthRestApiController {
   constructor(
@@ -91,23 +92,29 @@ export class AuthRestApiController {
   private socketAuth = async (req: Request, res: Response) => {
     const authDTO = new RequestDataValidator<SocketAuthDTO>(req.body, socketAuthScheme).validate();
 
-    const existingData = await this.socketUserDataService.getSocketData(authDTO.socketId);
+    const userId = req.auth!.userId;
+    const verified = await claimSocket(this.gameNamespace, { ...authDTO, userId });
+    if (!verified) {
+      throw new ClientError(ClientResponse.SOCKET_USER_NOT_AUTHENTICATED);
+    }
 
+    const existingData = await this.socketUserDataService.getSocketData(authDTO.socketId);
     if (existingData && existingData.id) {
       throw new ClientError(ClientResponse.SOCKET_LOGGED_IN);
     }
 
-    const userId = req.auth!.userId; // Null safety approved by auth middleware
-
     await this.userService.revokeSocket(userId);
     const mutedUntil = await this.userService.getActiveMutedUntil(asUserId(userId));
 
-    await this.socketUserDataService.set(authDTO.socketId, {
+    const bound = await this.socketUserDataService.set(authDTO.socketId, {
       userId,
       sessionVersion: req.session.sessionVersion ?? 0,
       language: ts.parseAcceptLanguage(req.headers["accept-language"]),
       mutedUntil
     });
+    if (!bound) {
+      throw new ClientError(ClientResponse.SOCKET_LOGGED_IN);
+    }
     // A moderation action can commit between the HTTP guard and the Redis write.
     try {
       await this.userService.requireCurrentSession(userId, req.session.sessionVersion ?? 0);

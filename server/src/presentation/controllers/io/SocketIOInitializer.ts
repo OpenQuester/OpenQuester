@@ -5,6 +5,7 @@ import { SocketIOEvents } from "domain/enums/SocketIOEvents";
 import { ILogger } from "shared/logging/ILogger";
 import { LogPrefix } from "shared/logging/LogPrefix";
 import { SocketActionDispatcher } from "presentation/controllers/io/SocketActionDispatcher";
+import { registerSocketAuthentication } from "presentation/realtime/socketAuthentication";
 
 export class SocketIOInitializer {
   constructor(
@@ -13,6 +14,7 @@ export class SocketIOInitializer {
     private readonly logger: ILogger
   ) {
     const gameNamespace = this.io.of(SOCKET_GAME_NAMESPACE);
+    registerSocketAuthentication(gameNamespace);
 
     gameNamespace.on(SocketIOEvents.CONNECTION, async (socket: Socket) => {
       this.logger.trace(`Socket Game controllers initialization started for ${socket.id}`, {

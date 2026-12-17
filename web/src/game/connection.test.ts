@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "@/api/client";
 
 import { BUZZ_PENDING_TIMEOUT_MS, GameConnection } from "./connection";
 import { ALICE, BOB, player, question, round, snapshot, timer } from "./fixtures";
@@ -10,6 +11,9 @@ const { socket, listeners } = vi.hoisted(() => {
   return {
     listeners,
     socket: {
+      id: "first-connection",
+      timeout: vi.fn().mockReturnThis(),
+      emitWithAck: vi.fn(),
       connected: true,
       on: vi.fn((name: string, listener: (payload: unknown) => void) =>
         listeners.set(name, listener),
@@ -22,6 +26,7 @@ const { socket, listeners } = vi.hoisted(() => {
 });
 
 vi.mock("socket.io-client", () => ({ io: () => socket }));
+vi.mock("@/api/client", () => ({ api: { POST: vi.fn() } }));
 
 let connection: GameConnection;
 let images: HTMLImageElement[];
@@ -30,6 +35,9 @@ let media: HTMLMediaElement[];
 beforeEach(() => {
   vi.useFakeTimers();
   socket.connected = true;
+  socket.id = "first-connection";
+  socket.emitWithAck.mockReset();
+  vi.mocked(api.POST).mockReset();
   socket.disconnect.mockClear();
   images = [];
   media = [];
@@ -72,6 +80,40 @@ function receiveQuestion(files: QuestionFile[]) {
     }),
   );
 }
+
+describe("connection authentication", () => {
+  it("binds the acknowledged challenge to the current connection before joining", async () => {
+    const challenge = "a".repeat(64);
+    socket.emitWithAck.mockResolvedValueOnce(challenge);
+    vi.mocked(api.POST).mockResolvedValueOnce({ response: new Response(), data: undefined });
+    listeners.get("connect")?.(undefined);
+    expect(socket.emit).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(socket.emitWithAck).toHaveBeenCalledWith("auth-challenge");
+    expect(api.POST).toHaveBeenCalledWith("/v1/auth/socket", {
+      body: { socketId: socket.id, challenge },
+    });
+    expect(socket.emit).toHaveBeenCalledWith("join", expect.objectContaining({ gameId: "ABCD" }));
+  });
+
+  it("discards an acknowledgement from a previous connection on the same client", async () => {
+    socket.emitWithAck.mockResolvedValueOnce("a".repeat(64));
+    listeners.get("connect")?.(undefined);
+    socket.id = "second-connection";
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.POST).not.toHaveBeenCalled();
+    expect(socket.emit).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed challenge without joining", async () => {
+    socket.emitWithAck.mockRejectedValueOnce(new Error("timeout"));
+    listeners.get("connect")?.(undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.POST).not.toHaveBeenCalled();
+    expect(socket.emit).not.toHaveBeenCalled();
+    expect(useGameStore.getState().connection).toBe("failed");
+  });
+});
 
 describe("confirmed game exit", () => {
   it("waits for this player's leave and ignores other leaves, phase changes and repeat clicks", () => {

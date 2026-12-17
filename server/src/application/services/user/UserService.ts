@@ -376,7 +376,7 @@ export class UserService {
     // Revoke before requesting the disconnect. A replica may receive it late,
     // and a queued leave must never recreate an authenticated socket.
     const { socketId } = binding;
-    this.realtimeGateway.disconnectSocket(socketId);
+    this.realtimeGateway.disconnectSocket(socketId, userId);
     if (binding.gameId) {
       const action: GameAction = {
         id: ValueUtils.generateUUID(),

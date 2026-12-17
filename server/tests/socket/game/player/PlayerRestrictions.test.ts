@@ -16,6 +16,7 @@ import {
 import { User } from "infrastructure/database/models/User";
 import { PlayerGameStatsRepository } from "infrastructure/database/repositories/statistics/PlayerGameStatsRepository";
 import { SocketGameTestUtils } from "tests/socket/game/utils/SocketIOGameTestUtils";
+import { socketCredentials } from "tests/e2e/harness/socketCredentials";
 import { SocketGameTestSuite } from "tests/socket/game/utils/SocketGameTestSuite";
 import { container } from "tsyringe";
 
@@ -77,7 +78,7 @@ describe("PlayerRestrictions", () => {
         const authRes = await createHttpTestClient(suite.serverUrl)
           .post("/v1/auth/socket")
           .set("Cookie", cookie)
-          .send({ socketId: restrictedSocket.id });
+            .send(await socketCredentials(restrictedSocket));
 
         if (authRes.status !== 200) {
           throw new Error(`Failed to authenticate socket: ${JSON.stringify(authRes.body)}`);
@@ -242,7 +243,7 @@ describe("PlayerRestrictions", () => {
         const authRes = await createHttpTestClient(suite.serverUrl)
           .post("/v1/auth/socket")
           .set("Cookie", cookie)
-          .send({ socketId: bannedSocket.id });
+            .send(await socketCredentials(bannedSocket));
 
         if (authRes.status !== 200) {
           throw new Error(`Failed to authenticate socket: ${JSON.stringify(authRes.body)}`);
