@@ -3,6 +3,7 @@ import https from "node:https";
 import { inject, singleton } from "tsyringe";
 
 import { DI_TOKENS } from "shared/di/tokens";
+import { StorageCleanupService } from "application/services/storage/StorageCleanupService";
 import { FileService } from "application/services/file/FileService";
 import { FileUsageService } from "application/services/file/FileUsageService";
 import { UserService } from "application/services/user/UserService";
@@ -26,11 +27,6 @@ import { type ObjectStorage } from "shared/storage/ObjectStorage";
 import { StorageUtils } from "infrastructure/utils/StorageUtils";
 import { mediaDigest } from "domain/utils/mediaDigest";
 
-export interface UsageEntries {
-  users: User[];
-  packages: Package[];
-}
-
 /**
  * Service for S3-compatible object storage operations.
  */
@@ -43,6 +39,7 @@ export class S3StorageService {
     private readonly fileUsageService: FileUsageService,
     private readonly userService: UserService,
     private readonly dependencyService: DependencyService,
+    private readonly cleanup: StorageCleanupService,
     private readonly fileUrlBuilder: S3FileUrlBuilder,
     @inject(DI_TOKENS.Logger) private readonly logger: ILogger
   ) {
@@ -218,81 +215,33 @@ export class S3StorageService {
     return link;
   }
 
-  /**
-   * Delete file with usage validation
-   */
+  /** A filename can identify multiple avatars. Only detach an authorized, unambiguous owner. */
   public async delete(filename: string, sessionUserId: number | undefined) {
-    const usageRecords = await this.dependencyService.getFileUsage(filename);
-
-    if (usageRecords.length < 1) {
-      this.logger.debug(`File deletion attempted but no usage records found`, {
-        prefix: LogPrefix.S3,
-        filename,
-        userId: sessionUserId
-      });
-
-      return;
-    }
-
-    const usage: UsageEntries = {
-      users: [],
-      packages: []
-    };
-
-    usageRecords.forEach((u) => {
-      if (u.user) {
-        usage.users.push(u.user);
-      }
-
-      if (u.package?.author) {
-        usage.packages.push(u.package);
-      }
+    const actor = await this.userService.getUserBySession(sessionUserId, {
+      select: ["id"],
+      relations: ["permissions"],
+      relationSelects: { permissions: ["id", "name"] }
     });
-
-    const usedInPackages = usage.packages.length > 0;
-    const usedByUsers = usage.users.length > 0;
-
-    const result = { removed: false };
-
-    if (usedInPackages && !usedByUsers) {
-      const packages = usage.packages.map((p) => p.title).join(", ");
-
-      throw new ClientError(ClientResponse.DELETE_FROM_PACKAGE, 400, {
-        packages
-      });
-    }
-
-    if (usedByUsers) {
-      result.removed = await this._handleAvatarRemove(sessionUserId, filename, usage);
-    }
-
-    if (!result.removed) {
-      throw new ClientError(ClientResponse.NO_PERMISSION, HttpStatus.FORBIDDEN);
-    }
-
-    const file = await this.fileService.getFileByFilename(filename);
-
-    if (!file) {
+    const context = await this.dependencyService.getRemovalContext(filename, actor.id);
+    if (!context) return;
+    const { fileId, owners, packages } = context;
+    if (!owners.length) {
+      if (packages.length) {
+        throw new ClientError(ClientResponse.DELETE_FROM_PACKAGE, HttpStatus.BAD_REQUEST, {
+          packages: packages.join(", ")
+        });
+      }
       return;
     }
 
-    const fileUsage = await this.dependencyService.getFileUsage(file.filename);
-
-    if (fileUsage.length > 0) {
-      // Do not delete file if it's still used somewhere
-      return;
+    const target = owners[0];
+    if (target !== actor.id) {
+      const allowed =
+        owners.length === 1 && (await Permission.checkPermission(actor, Permissions.DELETE_FILE));
+      if (!allowed) throw new ClientError(ClientResponse.NO_PERMISSION, HttpStatus.FORBIDDEN);
     }
-
-    await this.deleteFileFromStorage(filename);
-  }
-
-  /**
-   * Delete file from S3 storage and remove from database (used for package deletion)
-   */
-  public async deleteFileFromStorage(filename: string): Promise<void> {
-    const filePath = StorageUtils.parseFilePath(filename);
-    await this.fileService.removeFile(filename);
-    await this.objectStorage.deleteObject(this.s3Context.bucket, filePath);
+    await this.userService.clearAvatar(target, fileId);
+    await this.cleanup.removeIfUnused([filename]);
   }
 
   /**
@@ -415,56 +364,6 @@ export class S3StorageService {
         errorCount: totalErrors
       }
     );
-  }
-
-  private async _handleAvatarRemove(
-    sessionUserId: number | undefined,
-    filename: string,
-    usage: UsageEntries
-  ) {
-    let user: User;
-
-    try {
-      user = await this.userService.getUserBySession(sessionUserId, {
-        select: ["id"],
-        relations: ["permissions"],
-        relationSelects: { permissions: ["id", "name"] }
-      });
-    } catch {
-      return false;
-    }
-
-    const hasPermission = await Permission.checkPermission(user, Permissions.DELETE_FILE);
-
-    for (const u of usage.users) {
-      if (u.id !== user.id && !hasPermission) {
-        continue;
-      }
-
-      if (u.avatar?.filename === filename) {
-        await this._deleteUserAvatar(u);
-        await this._deleteAvatarUsage(filename, u);
-
-        return true;
-      }
-    }
-
-    return false;
-  }
-
-  private async _deleteUserAvatar(user: User) {
-    if (user.avatar) {
-      await this.userService.update(user, {
-        avatar: undefined
-      });
-    }
-  }
-
-  private async _deleteAvatarUsage(filename: string, user: User) {
-    const file = await this.fileService.getFileByFilename(filename);
-    if (file) {
-      await this.fileUsageService.deleteUsage(file, user);
-    }
   }
 
   private async _writeUsage(file: File, user?: User, pack?: Package) {

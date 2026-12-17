@@ -90,6 +90,10 @@ or deleted. Existing ready packages and running games are not revalidated.
   locked and checked for uses again just before they are deleted, and only
   the rows actually deleted lose their stored objects, so a package that
   starts using a file meanwhile keeps it.
+- `DELETE /v1/files/{filename}` detaches only the caller's matching avatar and
+  its user usage in a transaction. A moderator with `delete_file` may act on
+  another account only when the owner is unambiguous. The same cleanup checks
+  apply after detaching, including when a package no longer exists.
 - Active game package snapshots retain their media even after the source
   package is edited or deleted. Cleanup checks the snapshot's `files` index;
   older snapshots without that index are read from their metadata and full

@@ -225,6 +225,12 @@ export class UserService {
     return this._performUpdate(user, updateUserData);
   }
 
+  public async clearAvatar(id: userId, fileId: number): Promise<void> {
+    if (await this.userRepository.clearAvatar(id, fileId)) {
+      await this.userNotificationRoomService.emitUserChange(await this.get(id));
+    }
+  }
+
   /**
    * Delete user by params id
    */

@@ -14,8 +14,8 @@ export class FileUsageService {
     //
   }
 
-  public async getUsage(file: File) {
-    return this.fileUsageRepository.getUsage(file);
+  public async getRemovalContext(file: File, actorId: User["id"]) {
+    return this.fileUsageRepository.getRemovalContext(file, actorId);
   }
 
   /**
