@@ -100,11 +100,13 @@ disconnects, forced leaves and moderator commands can use another 32 entries and
 of serialized entries. Each pop refunds that size. The list and counter expire
 after 120 seconds without an append or pop, and game deletion clears both.
 
-When the owner disappears, the next eligible submitter can drain a full queue
-without appending its rejected command. Older lists without counters drain first.
-An expiration that hits the server limit retries for up to one queue lifetime,
-carrying its original timestamp for stale timer checks. Upgrade workers together
-so every producer and consumer maintains the same byte count.
+When the owner disappears, the next eligible submitter can drain a full queue without appending its
+rejected command. Older lists without counters drain first. Timer expirations, transport disconnects
+and forced leaves retry rejected admission for up to one queue lifetime with the original action ID
+and timestamp. Retries stop at enqueue. Player and moderator commands never retry automatically.
+Under the lock, disconnects check socket ownership and forced leaves skip a replacement session
+already in the game. Upgrade workers together so every producer and consumer maintains the same byte
+count.
 
 The game hash stores `activeShowmanId` for early checks of fixed showman controls.
 Older games use the saved roster until their next save. Handler authorization under

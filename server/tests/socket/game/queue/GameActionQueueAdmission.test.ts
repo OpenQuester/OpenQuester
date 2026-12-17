@@ -1,13 +1,15 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "@jest/globals";
+import { afterAll, afterEach, beforeAll, describe, expect, it, jest } from "@jest/globals";
 import { container } from "tsyringe";
 
+import { GameActionExecutor } from "application/executors/GameActionExecutor";
 import {
   DrainStatus,
   GameActionLockService
 } from "application/services/lock/GameActionLockService";
 import { GameActionQueueService } from "application/services/queue/GameActionQueueService";
+import { UserService } from "application/services/user/UserService";
 import { GameExpirationHandler } from "application/handlers/GameExpirationHandler";
-import { ACTION_QUEUE_LIMITS, SYSTEM_SOCKET_ID } from "domain/constants/game";
+import { ACTION_QUEUE_LIMITS, SYSTEM_PLAYER_ID, SYSTEM_SOCKET_ID } from "domain/constants/game";
 import {
   actionRateKey,
   gameKey,
@@ -18,6 +20,8 @@ import {
 } from "domain/constants/redisKeys";
 import { ClientResponse } from "domain/enums/ClientResponse";
 import { GameActionType } from "domain/enums/GameActionType";
+import { HttpStatus } from "domain/enums/HttpStatus";
+import { ClientError } from "domain/errors/ClientError";
 import { type GameAction } from "domain/types/action/GameAction";
 import { asUserId } from "domain/types/ids";
 import { RedisRepository } from "infrastructure/database/repositories/RedisRepository";
@@ -157,6 +161,124 @@ describe("Game action admission", () => {
       expect(await pop(first.token)).toEqual({ status: DrainStatus.QUEUE_EMPTY });
       expect((await enqueue(action(3))).shouldProcessQueue).toBe(true);
     }));
+
+  it("admits a disconnect once after draining a stale forced leave for a rejoined player", () =>
+    suite.scenario(async (scenario) => {
+      const { gameId, playerSockets, playerUsers, showmanSocket } =
+        await suite.utils.setupGameTestEnvironment(suite.userRepo, suite.app, 2, 0);
+      await scenario.assert.waitForActionsComplete({ gameId });
+      // A legacy queue without a byte counter forces drainOnly on the first attempt.
+      const staleLeave = {
+        ...action(1, playerUsers[1].id),
+        gameId,
+        type: GameActionType.LEAVE,
+        userData: undefined,
+        socketId: "revoked-socket"
+      };
+      await redis.rpush(queueKey(gameId), queue.serializeAction(staleLeave));
+
+      const probe = scenario.createAcceptedActionProbe({
+        gameId,
+        actionType: GameActionType.DISCONNECT
+      });
+      const accepted = probe.waitForCount(1);
+      const left = scenario.waitForEvent(showmanSocket, SocketIOGameEvents.LEAVE);
+      const disconnected = scenario.waitForEvent(playerSockets[0], "disconnect");
+      scenario.actor(playerSockets[0]).disconnect();
+      await Promise.all([disconnected, accepted, left]);
+      await scenario.assert.waitForActionsComplete({ gameId });
+      expect(probe.records()).toHaveLength(1);
+      const game = await suite.utils.getGameFromGameService(gameId);
+      const active = game.getActivePlayers().map((player) => player.meta.id);
+      expect(active).not.toContain(playerUsers[0].id);
+      expect(active).toContain(playerUsers[1].id);
+    }));
+
+  it("retries the original forced leave after revocation when the reserve is busy", () =>
+    suite.scenario(async (scenario) => {
+      const { gameId, playerSockets, playerUsers, showmanSocket } =
+        await suite.utils.setupGameTestEnvironment(suite.userRepo, suite.app, 1, 0);
+      await scenario.assert.waitForActionsComplete({ gameId });
+      const probe = scenario.createAcceptedActionProbe({
+        gameId,
+        actionType: GameActionType.LEAVE
+      });
+      const accepted = probe.waitForCount(1);
+      const left = scenario.waitForEvent(showmanSocket, SocketIOGameEvents.LEAVE);
+      const disconnected = scenario.waitForEvent(playerSockets[0], "disconnect");
+      const admission = jest
+        .spyOn(queue, "queueActionAndTryStartProcessor")
+        .mockRejectedValueOnce(
+          new ClientError(ClientResponse.TOO_MANY_REQUESTS, HttpStatus.TOO_MANY_REQUESTS)
+        );
+      try {
+        const revoked = container.resolve(UserService).revokeSocket(playerUsers[0].id);
+        await Promise.all([revoked, disconnected, accepted, left]);
+        await scenario.assert.waitForActionsComplete({ gameId });
+        expect(admission).toHaveBeenCalledTimes(2);
+        expect(admission.mock.calls[1]).toEqual(admission.mock.calls[0]);
+        expect(probe.records()).toHaveLength(1);
+        const game = await suite.utils.getGameFromGameService(gameId);
+        expect(game.getActivePlayers().map((player) => player.meta.id)).not.toContain(
+          playerUsers[0].id
+        );
+      } finally {
+        admission.mockRestore();
+      }
+    }));
+
+  it("preserves timer identity on busy admission and never retries an accepted timer", () =>
+    suite.scenario(async () => {
+      const timer = {
+        ...action(1, SYSTEM_PLAYER_ID),
+        type: GameActionType.TIMER_QUESTION_SHOWING_EXPIRED,
+        socketId: SYSTEM_SOCKET_ID,
+        userData: undefined
+      };
+      const original = { id: timer.id, timestamp: new Date(timer.timestamp) };
+      const busy = new ClientError(ClientResponse.TOO_MANY_REQUESTS, HttpStatus.TOO_MANY_REQUESTS);
+      const admission = jest
+        .spyOn(queue, "queueActionAndTryStartProcessor")
+        .mockRejectedValueOnce(busy)
+        .mockResolvedValueOnce({ shouldProcessQueue: true, lockToken: "owner" });
+      const drain = jest.spyOn(locks, "drainAndReacquire").mockRejectedValueOnce(busy);
+      try {
+        await expect(container.resolve(GameActionExecutor).submitAction(timer)).rejects.toBe(busy);
+        expect(admission).toHaveBeenCalledTimes(2);
+        expect(admission.mock.calls[0][0]).toMatchObject(original);
+        expect(admission.mock.calls[1][0]).toMatchObject(original);
+        expect(drain).toHaveBeenCalledTimes(1);
+      } finally {
+        drain.mockRestore();
+        admission.mockRestore();
+      }
+    }));
+
+  it.each([
+    action(1),
+    { ...action(2), type: GameActionType.LEAVE },
+    {
+      ...action(3),
+      type: GameActionType.ADMIN_GAME_CLOSE,
+      socketId: SYSTEM_SOCKET_ID,
+      userData: undefined
+    }
+  ])("does not retry rejected $type commands", (command) =>
+    suite.scenario(async () => {
+      const busy = new ClientError(ClientResponse.TOO_MANY_REQUESTS, HttpStatus.TOO_MANY_REQUESTS);
+      const admission = jest
+        .spyOn(queue, "queueActionAndTryStartProcessor")
+        .mockRejectedValueOnce(busy);
+      try {
+        await expect(container.resolve(GameActionExecutor).submitAction(command)).rejects.toBe(
+          busy
+        );
+        expect(admission).toHaveBeenCalledTimes(1);
+      } finally {
+        admission.mockRestore();
+      }
+    })
+  );
 
   it("ignores auxiliary expiration notifications when maintaining game indexes", () =>
     suite.scenario(async () => {

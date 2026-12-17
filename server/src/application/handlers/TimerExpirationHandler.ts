@@ -1,18 +1,9 @@
-import { setTimeout as delay } from "node:timers/promises";
 import { inject, singleton } from "tsyringe";
 
 import { DI_TOKENS } from "shared/di/tokens";
 import { GameActionExecutor } from "application/executors/GameActionExecutor";
 import { GameService } from "application/services/game/GameService";
-import {
-  ACTION_QUEUE_LIMITS,
-  GAME_TTL_IN_SECONDS,
-  SYSTEM_PLAYER_ID,
-  SYSTEM_SOCKET_ID
-} from "domain/constants/game";
-import { SECOND_MS } from "domain/constants/time";
-import { ClientError } from "domain/errors/ClientError";
-import { HttpStatus } from "domain/enums/HttpStatus";
+import { GAME_TTL_IN_SECONDS, SYSTEM_PLAYER_ID, SYSTEM_SOCKET_ID } from "domain/constants/game";
 import { type Game } from "domain/entities/game/Game";
 import { TIMER_NSP } from "domain/constants/timer";
 import { GameActionType } from "domain/enums/GameActionType";
@@ -121,23 +112,7 @@ export class TimerExpirationHandler implements RedisExpirationHandler {
       }
     };
 
-    // Redis emits a timer expiration once. Keep the original timestamp so the
-    // use case can reject a stale wake if gameplay advanced during backpressure.
-    const deadline = Date.now() + ACTION_QUEUE_LIMITS.ttlSeconds * SECOND_MS;
-    let retryMs = 100;
-    for (;;) {
-      try {
-        await this.actionExecutor.submitAction(action);
-        return;
-      } catch (error) {
-        const busy = error instanceof ClientError && error.code === HttpStatus.TOO_MANY_REQUESTS;
-        if (!busy || Date.now() >= deadline) {
-          throw error;
-        }
-        await delay(retryMs);
-        retryMs = Math.min(retryMs * 2, SECOND_MS);
-      }
-    }
+    await this.actionExecutor.submitAction(action);
   }
 
   private getExpirationSkipReason(game: Game, keyType: TimerKeyType): string | null {
