@@ -82,9 +82,10 @@ references share one HEAD request and one signed link per check.
 A check already in progress, cooling down, or made
 stale by a replacement returns **429**. If the shared verification slots or
 Redis are unavailable it returns **503**. Both responses set `Retry-After: 2`.
-An exhausted reservation count also returns **429** without a short retry hint.
-The web app retries the status request up to twice. A manual retry keeps the
-selected package ID. After a partial check, the author can check again
+The endpoint exposes `Retry-After` to cross-origin clients. The web app retries
+these transient failures up to twice. It reports **429** without a retry hint
+immediately, including when the account has exhausted its reservations.
+A manual retry keeps the selected package ID. After a partial check, the author can check again
 without selecting the archive or resending successful uploads. Measured
 quota errors remain visible with the saved package. The editor offers hosting
 only after confirmation.

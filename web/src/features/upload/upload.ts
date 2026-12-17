@@ -229,6 +229,8 @@ export async function getUploadState(id: number, signal?: AbortSignal): Promise<
       return unwrap(Promise.resolve(result));
     }
     const retryAfter = response.headers.get("Retry-After");
+    // Only retry a 429 when the server gives a delay. Reservation limits have none.
+    if (response.status === 429 && retryAfter === null) return unwrap(Promise.resolve(result));
     // Only retry short delta-seconds automatically. Other directives need a manual retry.
     if (retryAfter !== null && (!/^\d+$/.test(retryAfter) || Number(retryAfter) > 5)) {
       return unwrap(Promise.resolve(result));

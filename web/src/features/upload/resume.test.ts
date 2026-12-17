@@ -52,6 +52,16 @@ describe("resuming an upload from a picked file", () => {
     );
   });
 
+  it("reports exhausted reservations without retrying the status check", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ error: "Too many uploads" }, { status: 429 }));
+
+    await expect(getUploadState(7)).rejects.toMatchObject({
+      status: 429,
+      message: "Too many uploads",
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it("stops retrying upload status after two retries", async () => {
     vi.useFakeTimers();
     fetchMock.mockImplementation(async () => new Response(null, { status: 503 }));

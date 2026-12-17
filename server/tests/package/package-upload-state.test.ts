@@ -152,8 +152,14 @@ describe("Package upload state", () => {
 
     const head = jest.mocked(container.resolve(S3ObjectStorage).headObject);
     head.mockClear();
-    const deferred = await http.get(`/v1/packages/${id}/upload`).set("Cookie", cookie);
+    const origin = "http://localhost:5173";
+    const deferred = await http
+      .get(`/v1/packages/${id}/upload`)
+      .set("Origin", origin)
+      .set("Cookie", cookie);
     expect(deferred.status).toBe(429);
+    expect(deferred.headers["access-control-allow-origin"]).toBe(origin);
+    expect(deferred.headers["access-control-expose-headers"]).toMatch(/\bretry-after\b/i);
     expect(deferred.headers["retry-after"]).toBe("2");
     expect(head).not.toHaveBeenCalled();
   });
