@@ -112,7 +112,6 @@ export class TimerExpirationHandler implements RedisExpirationHandler {
       }
     };
 
-    // Submit action - execution handled by registered TimerExpirationActionHandler
     await this.actionExecutor.submitAction(action);
   }
 

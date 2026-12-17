@@ -1,84 +1,101 @@
 import { singleton } from "tsyringe";
 
 import { QUEUE_ACTION_AND_TRY_LOCK_SCRIPT } from "domain/lua/actionLuaScripts";
-import { lockKey } from "domain/constants/redisKeys";
+import { ACTION_QUEUE_LIMITS, SYSTEM_SOCKET_ID } from "domain/constants/game";
+import {
+  actionRateKey,
+  gameKey,
+  lockKey,
+  queueBytesKey,
+  queueKey
+} from "domain/constants/redisKeys";
+import { ClientResponse } from "domain/enums/ClientResponse";
+import { GameActionType } from "domain/enums/GameActionType";
+import { HttpStatus } from "domain/enums/HttpStatus";
+import { ClientError } from "domain/errors/ClientError";
 import { GameAction, SerializedGameAction } from "domain/types/action/GameAction";
 import { RedisService } from "application/services/redis/RedisService";
 import { ValueUtils } from "domain/utils/ValueUtils";
 
+// Only reject commands with a fixed role requirement. The executor still
+// checks permissions and state after all earlier commands have completed.
+const showmanOnly: Partial<Record<GameActionType, ClientResponse>> = {
+  [GameActionType.START]: ClientResponse.ONLY_SHOWMAN_CAN_START,
+  [GameActionType.PAUSE]: ClientResponse.ONLY_SHOWMAN_CAN_PAUSE,
+  [GameActionType.UNPAUSE]: ClientResponse.ONLY_SHOWMAN_CAN_UNPAUSE,
+  [GameActionType.NEXT_ROUND]: ClientResponse.ONLY_SHOWMAN_NEXT_ROUND,
+  [GameActionType.PLAYER_KICK]: ClientResponse.ONLY_SHOWMAN_CAN_MANAGE_PLAYERS,
+  [GameActionType.PLAYER_RESTRICTION]: ClientResponse.ONLY_SHOWMAN_CAN_MANAGE_PLAYERS,
+  [GameActionType.PLAYER_SCORE_CHANGE]: ClientResponse.ONLY_SHOWMAN_CAN_MANAGE_PLAYERS,
+  [GameActionType.TURN_PLAYER_CHANGE]: ClientResponse.ONLY_SHOWMAN_CAN_MANAGE_PLAYERS,
+  [GameActionType.GAME_SETTINGS_CHANGE]: ClientResponse.ONLY_SHOWMAN_CAN_MANAGE_PLAYERS,
+  [GameActionType.GAME_JOIN_MODE_CHANGE]: ClientResponse.ONLY_SHOWMAN_CAN_MANAGE_PLAYERS,
+  [GameActionType.QUESTION_REMOVE_RESTORE]: ClientResponse.ONLY_SHOWMAN_CAN_MANAGE_PLAYERS,
+  [GameActionType.LAST_ANSWER_RULING_REVERT]: ClientResponse.ONLY_SHOWMAN_CAN_MANAGE_PLAYERS,
+  [GameActionType.BUZZER_OPEN]: ClientResponse.ONLY_SHOWMAN_CAN_MANAGE_PLAYERS
+};
+
 interface QueueActionProcessorStartResult {
+  drainOnly?: boolean;
   shouldProcessQueue: boolean;
   lockToken: string;
 }
 
-/**
- * Redis-backed FIFO queue for game actions
- *
- * Purpose: Store actions that arrive while game is locked, ensuring they execute in order
- *
- * Architecture:
- * - Each game has a separate queue (Redis list)
- * - Actions serialized with payload as JSON for persistence
- * - FIFO: new actions pushed to tail (rpush), processed from head (lpop)
- *
- * Integration:
- * - GameActionExecutor pushes actions when lock unavailable
- * - After releasing lock, GameActionExecutor drains queue recursively
- * - Queue cleared when game deleted/finished
- */
+/** Bounded per-game FIFO shared by all server instances. */
 @singleton()
 export class GameActionQueueService {
-  private readonly QUEUE_KEY_PREFIX = "game:action:queue";
   private readonly DEFAULT_LOCK_TTL = 20;
 
   constructor(private readonly redisService: RedisService) {
     //
   }
 
-  /**
-   * Push action to end of game's action queue
-   */
-  public async pushAction(action: GameAction): Promise<void> {
-    const queueKey = this._getQueueKey(action.gameId);
-    await this.redisService.rpush(queueKey, this.serializeAction(action));
-  }
-
-  /**
-   * Queue an action first, then try to become this game's queue processor.
-   *
-   * The action is always persisted before lock acquisition is attempted, so a
-   * late enqueue cannot be missed by a processor that is about to release the
-   * lock. If the lock is acquired, the caller must drain the queue.
-   */
   public async queueActionAndTryStartProcessor(
     action: GameAction
   ): Promise<QueueActionProcessorStartResult> {
-    const queueKey = this._getQueueKey(action.gameId);
+    const limits = ACTION_QUEUE_LIMITS;
+    const serverWork =
+      action.socketId === SYSTEM_SOCKET_ID ||
+      action.type === GameActionType.DISCONNECT ||
+      (action.type === GameActionType.LEAVE && !action.userData);
+    const roleError = serverWork ? undefined : showmanOnly[action.type];
+    const key = queueKey(action.gameId);
     const token = ValueUtils.generateUUID();
-    const result = (await this.redisService.eval(
+    const [status, owner] = (await this.redisService.eval(
       QUEUE_ACTION_AND_TRY_LOCK_SCRIPT,
-      2,
-      queueKey,
+      5,
+      key,
       lockKey(action.gameId),
+      queueBytesKey(key),
+      actionRateKey(action.playerId),
+      gameKey(action.gameId),
       this.serializeAction(action),
       token,
-      this.DEFAULT_LOCK_TTL
+      this.DEFAULT_LOCK_TTL,
+      limits.ttlSeconds,
+      serverWork ? limits.count + limits.reservedCount : limits.count,
+      serverWork ? limits.bytes + limits.reservedBytes : limits.bytes,
+      serverWork ? 0 : limits.perSecond,
+      roleError ? String(action.playerId) : ""
     )) as [number, string];
 
-    const acquired = Number(result[0]) === 1;
-
-    return {
-      shouldProcessQueue: acquired,
-      lockToken: acquired ? token : ""
-    };
+    if (status === -3) {
+      throw new ClientError(ClientResponse.GAME_NOT_FOUND, HttpStatus.NOT_FOUND);
+    }
+    if (status === -2) {
+      throw new ClientError(roleError ?? ClientResponse.ACCESS_DENIED);
+    }
+    if (status === -1) {
+      if (owner === token) {
+        return { drainOnly: true, shouldProcessQueue: true, lockToken: token };
+      }
+      throw new ClientError(ClientResponse.TOO_MANY_REQUESTS, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    return { shouldProcessQueue: status === 1, lockToken: owner };
   }
 
-  /**
-   * Peek at next action without removing it
-   */
   public async peekAction(gameId: string): Promise<GameAction | null> {
-    const queueKey = this._getQueueKey(gameId);
-    const serialized = await this.redisService.lindex(queueKey, 0);
+    const serialized = await this.redisService.lindex(queueKey(gameId), 0);
 
     if (!serialized) {
       return null;
@@ -91,8 +108,7 @@ export class GameActionQueueService {
    * Get queue length for a game
    */
   public async getQueueLength(gameId: string): Promise<number> {
-    const queueKey = this._getQueueKey(gameId);
-    return this.redisService.llen(queueKey);
+    return this.redisService.llen(queueKey(gameId));
   }
 
   public serializeAction(action: GameAction): string {
@@ -112,9 +128,5 @@ export class GameActionQueueService {
       timestamp: new Date(parsed.timestamp),
       payload: JSON.parse(parsed.payload)
     };
-  }
-
-  private _getQueueKey(gameId: string): string {
-    return `${this.QUEUE_KEY_PREFIX}:${gameId}`;
   }
 }

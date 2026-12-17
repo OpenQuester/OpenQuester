@@ -16,8 +16,8 @@ Core flow:
 
 ```text
 action arrives
-  -> push to Redis queue for gameId
-  -> try to acquire Redis lock
+  -> validate input and discard transport metadata
+  -> atomically check admission, append accepted work and try to acquire Redis lock
   -> one processor drains FIFO queue
   -> each action executes handler with prefetched context
   -> DataMutationProcessor applies declared side effects
@@ -25,6 +25,12 @@ action arrives
 ```
 
 This gives one-at-a-time execution per `gameId` and preserves FIFO order according to Redis arrival order.
+
+Admission bounds pending count and serialized bytes per game, with a per-account rate
+across connections and games. Server timers and cleanup have reserved capacity.
+The current host projection rejects fixed showman controls early. Handlers still check
+authority against the latest roster when executing. See the
+[executor guide](../../../server/docs/game-action-executor.md) for limits and recovery.
 
 ## Consequences
 

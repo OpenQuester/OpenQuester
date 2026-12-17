@@ -26,6 +26,14 @@ export function queueKey(gameId: string): string {
   return `${QUEUE_KEY_PREFIX}:${gameId}`;
 }
 
+export function queueBytesKey(queue: string): string {
+  return `${queue}:bytes`;
+}
+
+export function actionRateKey(userId: number): string {
+  return `game:action:rate:${userId}`;
+}
+
 export function expirationWarningKey(gameId: string): string {
   return `${GAME_EXPIRATION_WARNING_NAMESPACE}:${gameId}`;
 }

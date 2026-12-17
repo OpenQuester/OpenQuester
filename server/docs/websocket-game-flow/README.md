@@ -18,7 +18,9 @@ Not in scope:
 - The lobby-level `games` event uses `GameEventDTO` (`created`, `changed`, `deleted`) and is documented in `../../openapi/schema.json`.
 - **One event name can be both directions**: most events are both **client → server** (request) and **server → client** (broadcast).
 - **Errors** are sent only to the origin socket via `error` (payload: `{ message: string }`).
-- **Per-game action queue**: game-changing events run through a lock+queue per `gameId`, so the backend applies changes sequentially. Queued actions use the same mutation processing path as actions that start immediately.
+- **Per-game action queue** applies admitted changes sequentially. Invalid input,
+  unauthorized showman controls and exhausted queue budgets can return an error
+  before enqueueing. See the [admission rules](../game-action-executor.md#queue-key).
 - **Direct execution**: read-only actions such as `chat-message` bypass the mutation queue but still load game/session context for validation.
 - **Role-based data filtering**:
   - `question-data`: showman receives full question; others receive a “simple” question.
