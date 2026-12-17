@@ -13,7 +13,7 @@ const fetchMock = vi.hoisted(() => {
   return mock;
 });
 
-import { useDiscordClientId } from "./discord";
+import { finishDiscordLogin, useDiscordClientId } from "./discord";
 
 function settings(oauthProviders: { provider: string; clientId: string }[]) {
   fetchMock.mockResolvedValue(
@@ -32,9 +32,32 @@ function render() {
   return renderHook(() => useDiscordClientId(), { wrapper });
 }
 
-describe("useDiscordClientId", () => {
-  afterEach(() => fetchMock.mockReset());
+afterEach(() => {
+  fetchMock.mockReset();
+  vi.unstubAllGlobals();
+});
 
+it("exchanges a bearer token without writing credentials to the console", async () => {
+  const write = vi.fn();
+  vi.stubGlobal("console", {
+    ...console,
+    log: write,
+    info: write,
+    warn: write,
+    error: write,
+    debug: write,
+  });
+  localStorage.setItem("oq.discord.verifier", "verification");
+  fetchMock
+    .mockResolvedValueOnce(Response.json({ access_token: "private-token" }))
+    .mockResolvedValueOnce(Response.json({}));
+  await finishDiscordLogin("123", "private-code");
+  const request = fetchMock.mock.calls[1]![0] as Request;
+  expect(await request.json()).toMatchObject({ token: "private-token" });
+  expect(write).not.toHaveBeenCalled();
+});
+
+describe("useDiscordClientId", () => {
   it("reads the Discord application id from the server", async () => {
     // A provider this build doesn't know yet is ignored
     settings([

@@ -61,7 +61,9 @@ export function ActivityPage() {
       },
       (err: unknown) => {
         if (cancelled) return;
-        setError(err instanceof ActivityError ? err : new ActivityError("auth_failed"));
+        setError(
+          err instanceof ActivityError ? err : new ActivityError("auth_failed", "handshake"),
+        );
       },
     );
     return () => {
@@ -75,13 +77,7 @@ export function ActivityPage() {
         <p role="alert" className="text-danger">
           {settings.isError
             ? t("discordActivity.errors.settings")
-            : t(`discordActivity.errors.${error!.code}`, {
-                step: error!.step ? t(`discordActivity.steps.${error!.step}`) : "",
-              })}
-        </p>
-        {/* For whoever debugs the setup: what failed, as the browser saw it */}
-        <p className="font-mono text-sm text-muted">
-          {settings.isError ? String(settings.error) : (error!.detail ?? error!.message)}
+            : t(`discordActivity.errors.${error!.code}`)}
         </p>
         <Button
           variant="primary"
@@ -113,7 +109,7 @@ function InstanceLobby({ session }: { session: ActivitySession }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [creating, setCreating] = useState(false);
-  const [createError, setCreateError] = useState<string | null>(null);
+  const [createFailed, setCreateFailed] = useState(false);
   const joining = useRef(false);
 
   // Between games: the status says they are choosing what to play
@@ -155,7 +151,7 @@ function InstanceLobby({ session }: { session: ActivitySession }) {
 
   async function host(pkg: PackageCard) {
     setCreating(true);
-    setCreateError(null);
+    setCreateFailed(false);
     try {
       const result = (await unwrap(
         api.POST("/v1/discord/activity/instances/{instanceId}/game", {
@@ -172,8 +168,8 @@ function InstanceLobby({ session }: { session: ActivitySession }) {
       )) as ActivityGame;
       qc.setQueryData(instanceGameKey(session.instanceId), result);
       join(result);
-    } catch (err) {
-      setCreateError(err instanceof Error ? err.message : String(err));
+    } catch {
+      setCreateFailed(true);
       setCreating(false);
       void instance.refetch();
     }
@@ -204,9 +200,9 @@ function InstanceLobby({ session }: { session: ActivitySession }) {
             {t("discordActivity.pickTitle")}
           </h1>
           <p className="text-muted">{t("discordActivity.pickHint")}</p>
-          {createError && (
+          {createFailed && (
             <p role="alert" className="text-danger">
-              {createError}
+              {t("discordActivity.errors.create")}
             </p>
           )}
           <PackagePicker busy={creating} onPick={(pkg) => void host(pkg)} />
@@ -247,7 +243,7 @@ function OtherGames({ exclude }: { exclude: string | null }) {
       <h2 id="other-games" className="m-0 font-display text-xl font-bold">
         {t("discordActivity.otherGames")}
       </h2>
-      <form onSubmit={onJoin} className="flex gap-2" noValidate>
+      <form onSubmit={onJoin} className="flex flex-col gap-2 sm:flex-row" noValidate>
         <TextInput
           aria-label={t("discordActivity.gameCode")}
           placeholder={t("discordActivity.gameCode")}
@@ -256,7 +252,7 @@ function OtherGames({ exclude }: { exclude: string | null }) {
             setCode(e.target.value);
             setCodeError(null);
           }}
-          className="min-w-0 flex-1"
+          className="sm:flex-1"
         />
         <Button type="submit" variant="primary">
           {t("discordActivity.joinByCode")}

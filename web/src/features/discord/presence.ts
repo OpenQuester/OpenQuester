@@ -56,9 +56,9 @@ function flush(): void {
   const key = JSON.stringify(latest);
   if (key === sent) return;
   sent = key;
-  void sink(latest).catch((error: unknown) => {
+  void sink(latest).catch(() => {
     sent = "";
-    console.warn("[OpenQuester Activity] presence", error);
+    console.warn("[OpenQuester Activity] presence failed");
   });
 }
 

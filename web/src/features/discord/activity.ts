@@ -31,9 +31,8 @@ export class ActivityError extends Error {
   constructor(
     readonly code: ActivityErrorCode,
     readonly step: ActivityStep | null = null,
-    readonly detail: string | null = null,
   ) {
-    super(detail ? `${code}: ${detail}` : code);
+    super(code);
     this.name = "ActivityError";
   }
 }
@@ -55,20 +54,13 @@ async function step<T>(
   try {
     return await Promise.race([run(), timeout]);
   } catch (error) {
-    console.error(LOG, name, "failed", error);
-    if (error instanceof ActivityError) throw error;
-    throw new ActivityError("auth_failed", name, describe(error));
+    // SDK and HTTP errors can include credentials or a full request.
+    const failure = error instanceof ActivityError ? error : new ActivityError("auth_failed", name);
+    console.error(LOG, name, failure.code);
+    throw failure;
   } finally {
     clearTimeout(timer);
   }
-}
-
-function describe(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (error && typeof error === "object" && "message" in error) {
-    return String((error as { message: unknown }).message);
-  }
-  return String(error);
 }
 
 export interface ActivitySession {
@@ -113,16 +105,15 @@ async function connect(
 ): Promise<ActivitySession> {
   const clientId = oauthClientId(settings, "discord");
   if (!clientId || !settings.discordActivity) throw new ActivityError("not_configured");
-  console.info(LOG, "client", clientId, "query", window.location.search);
+  const sdk = await step("handshake", onStep, async () => {
+    const mappings = activityUrlMappings(settings);
+    setUrlMappings(mappings);
+    if (mappings.length > 0) patchUrlMappings(mappings, { patchSrcAttributes: true });
 
-  const mappings = activityUrlMappings(settings);
-  setUrlMappings(mappings);
-  if (mappings.length > 0) patchUrlMappings(mappings, { patchSrcAttributes: true });
-
-  // Console output is forwarded to Discord's own console, which helps debugging there
-  const sdk = new DiscordSDK(clientId);
-  // Hangs when this isn't the Activity's application id or Discord didn't open the page
-  await step("handshake", onStep, () => sdk.ready());
+    const client = new DiscordSDK(clientId, { disableConsoleLogOverride: true });
+    await client.ready();
+    return client;
+  });
 
   const { code } = await step("authorize", onStep, () =>
     sdk.commands.authorize({
