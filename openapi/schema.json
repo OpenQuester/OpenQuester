@@ -1420,7 +1420,22 @@
         },
         "responses": {
           "200": {
-            "description": "User logged in successfully"
+            "description": "Socket authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["serverTimeMs"],
+                  "properties": {
+                    "serverTimeMs": {
+                      "type": "integer",
+                      "format": "int64",
+                      "description": "Server epoch milliseconds at response time for game timer synchronization."
+                    }
+                  }
+                }
+              }
+            }
           },
           "400": {
             "description": "Socket authentication error",
