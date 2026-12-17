@@ -530,6 +530,15 @@ describe("Storage limits", () => {
       relations: { file: true }
     });
     expect(saved.map((row) => row.file.filename).sort()).toEqual(packageFilenames.sort());
+    // Ready packages can still reference legacy hex keys left outside the migration.
+    await packageRepo.update(created.body.id, { upload_status: PackageUploadStatus.READY });
+    await usages.save(usages.create({ file: short, package: { id: created.body.id } }));
+    const state = await http
+      .get(`/v1/packages/${created.body.id}/upload`)
+      .set("Cookie", cookie)
+      .expect(200);
+    expect(state.body.totalFiles).toBe(packageFilenames.length + 1);
+
     // A missing usage index must not override the direct foreign keys.
     await usages.delete({ package: { id: created.body.id } });
     const merged = await fileRepo.findBy({ filename: In(protectedFilenames) });
@@ -727,6 +736,9 @@ describe("Storage limits", () => {
             key === "md5" ? `${String(value).toUpperCase()}.png` : value
           )
         );
+        if (legacy) {
+          snapshot.logo.file.md5 = "A2B3.old-image";
+        }
         await packageStore.storePackage(gameId, {
           ...snapshot,
           uploadStatus: PackageUploadStatus.READY
