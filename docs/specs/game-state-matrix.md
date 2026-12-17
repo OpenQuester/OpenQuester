@@ -480,7 +480,11 @@ When changing gameplay state, make sure:
   only once, including a give-up ruling during the answer reveal.
 - **Who can join** (`game-join-mode-change`: open / spectators only / closed): blocks
   newcomers; people already in the game can always come back. Shown in the
-  game list as `joinMode`.
+  game list as `joinMode`. Both this mode and the room password survive manual
+  and all-ready starts, round changes and pre-start package replacement.
+  When a private room has lost its password, new arrivals are denied until
+  the host sets one. The creator and returning members retain their password
+  exemption. Role and participation restrictions still apply.
 - **Change the rules** (`game-settings-change`, any phase until the game
   finishes): any subset of false starts, press mode, wrong-answer penalty and
   timers, with the same limits as on creation. The server broadcasts the full
