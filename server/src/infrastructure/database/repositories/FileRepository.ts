@@ -48,15 +48,6 @@ export class FileRepository {
   }
 
   /**
-   * Remove file record from DB if it exists
-   */
-  public async removeFile(filename: string) {
-    const file = await this.getFileByFilename(filename);
-    if (file?.id && file.id > 0) {
-      return this.repository.delete({ id: file.id });
-    }
-  }
-  /**
    * Check which filenames exist in the database
    * Returns only the filenames that were found in DB
    * Optimized for batch checking during cleanup operations

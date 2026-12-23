@@ -3,7 +3,6 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import { type FileStorageService } from "application/services/file/FileStorageService";
-import { TranslateService as ts } from "domain/utils/TranslateService";
 import { ByteUtils } from "domain/utils/ByteUtils";
 import { ClientError } from "domain/errors/ClientError";
 import { ClientResponse } from "domain/enums/ClientResponse";
@@ -106,9 +105,7 @@ export class FileRestApiController {
 
     await this.fileStorageService.delete(validatedData.filename, req.session.userId);
 
-    res.status(HttpStatus.NO_CONTENT).send({
-      message: await ts.localize(ClientResponse.DELETE_REQUEST_SENT, req.headers["accept-language"])
-    });
+    res.status(HttpStatus.NO_CONTENT).end();
   };
 
   private _validateParamsFilename(req: Request) {

@@ -87,7 +87,10 @@ export interface paths {
                 };
             };
         };
-        /** Delete file from bucket */
+        /**
+         * Remove an avatar
+         * @description Detaches the signed-in user's avatar if it matches the filename. A moderator with delete_file can remove another user's avatar only when the owner is unambiguous. Shared files and active game snapshots retain the object.
+         */
         delete: {
             parameters: {
                 query?: never;
@@ -99,22 +102,47 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Delete request send successfully */
+                /** @description Avatar removed or no matching file in use */
                 204: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": components["schemas"]["DeleteRequestResponse"];
-                    };
+                    content?: never;
                 };
-                /** @description Bad filename */
+                /** @description Invalid filename or a file used only by packages */
                 400: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["BadFilenameResponse"];
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
+                    };
+                };
+                /** @description A session is required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
+                    };
+                };
+                /** @description The account cannot remove this avatar */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
+                    };
+                };
+                /** @description The session account no longer exists */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
                     };
                 };
             };
@@ -3834,10 +3862,6 @@ export interface components {
         FileUploadLinkResponse: {
             /** @example http://localhost:9000/file-upload-link */
             url: string;
-        };
-        DeleteRequestResponse: {
-            /** @example Delete request sent */
-            message: string;
         };
         PackageCorruptedResponse: {
             /** @example Package is corrupted! */

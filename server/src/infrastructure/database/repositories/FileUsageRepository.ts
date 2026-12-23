@@ -5,7 +5,7 @@ import { DI_TOKENS } from "shared/di/tokens";
 import { type File } from "infrastructure/database/models/File";
 import { FileUsage } from "infrastructure/database/models/FileUsage";
 import { type Package } from "infrastructure/database/models/package/Package";
-import { type User } from "infrastructure/database/models/User";
+import { User } from "infrastructure/database/models/User";
 
 /**
  * Repository for FileUsage entity operations.
@@ -19,11 +19,33 @@ export class FileUsageRepository {
     //
   }
 
-  public async getUsage(file: File) {
-    return this.repository.find({
-      where: { file: { id: file.id } },
-      relations: ["file", "user", "user.avatar", "package", "package.author"]
-    });
+  /** The avatar FK is authoritative even for old users without usage records. */
+  public async getRemovalContext(file: File, actorId: User["id"]) {
+    // Always prefer the caller. A second row makes a moderator's target ambiguous.
+    const owners = await this.repository.manager
+      .getRepository(User)
+      .createQueryBuilder("owner")
+      .select("owner.id")
+      .where("owner.avatar = :fileId", { fileId: file.id })
+      .orderBy("CASE WHEN owner.id = :actorId THEN 0 ELSE 1 END")
+      .setParameter("actorId", actorId)
+      .limit(2)
+      .getMany();
+
+    const packages: string[] = [];
+    if (!owners.length) {
+      const uses = await this.repository
+        .createQueryBuilder("usage")
+        .innerJoin("usage.package", "pack")
+        .select("pack.title", "title")
+        .where("usage.file = :fileId", { fileId: file.id })
+        .limit(5)
+        .getRawMany<{ title: string }>();
+      for (const use of uses) {
+        packages.push(use.title);
+      }
+    }
+    return { fileId: file.id, owners: owners.map((owner) => owner.id), packages };
   }
 
   /**

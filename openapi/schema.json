@@ -222,7 +222,8 @@
         }
       },
       "delete": {
-        "summary": "Delete file from bucket",
+        "summary": "Remove an avatar",
+        "description": "Detaches the signed-in user's avatar if it matches the filename. A moderator with delete_file can remove another user's avatar only when the owner is unambiguous. Shared files and active game snapshots retain the object.",
         "tags": [
           "Files"
         ],
@@ -238,21 +239,44 @@
         ],
         "responses": {
           "204": {
-            "description": "Delete request send successfully",
+            "description": "Avatar removed or no matching file in use"
+          },
+          "400": {
+            "description": "Invalid filename or a file used only by packages",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeleteRequestResponse"
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
                 }
               }
             }
           },
-          "400": {
-            "description": "Bad filename",
+          "401": {
+            "description": "A session is required",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BadFilenameResponse"
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account cannot remove this avatar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The session account no longer exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
                 }
               }
             }
@@ -4962,20 +4986,6 @@
         },
         "required": [
           "url"
-        ]
-      },
-      "DeleteRequestResponse": {
-        "type": "object",
-        "properties": {
-          "message": {
-            "type": "string",
-            "examples": [
-              "Delete request sent"
-            ]
-          }
-        },
-        "required": [
-          "message"
         ]
       },
       "PackageCorruptedResponse": {
