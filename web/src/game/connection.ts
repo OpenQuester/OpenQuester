@@ -9,6 +9,7 @@ import { formatScore } from "@/lib/format";
 import { preloadQuestionMedia } from "./media";
 import { questionMediaFiles } from "./questionMediaFiles";
 import {
+  AUTH_CHALLENGE,
   SERVER_EVENT_NAMES,
   type ClientEventName,
   type ClientEvents,
@@ -220,16 +221,23 @@ export class GameConnection {
 
   private async onConnect(): Promise<void> {
     const socket = this.socket;
-    const socketId = socket?.id;
-    if (!socketId) return;
+    if (!socket?.id) return;
+    const socketId = socket.id;
+    const isCurrent = () => !this.closed && this.socket === socket && socket.id === socketId;
     useGameStore.getState().setConnection("connecting");
     try {
-      const { data, response } = await api.POST("/v1/auth/socket", { body: { socketId } });
+      const challenge: string = await socket
+        .timeout(PENDING_TIMEOUT_MS)
+        .emitWithAck(AUTH_CHALLENGE);
+      if (!isCurrent()) return;
+      const { data, response } = await api.POST("/v1/auth/socket", {
+        body: { socketId, challenge },
+      });
       if (!response.ok) throw new Error(`auth ${response.status}`);
-      if (this.closed || socket !== this.socket || socket.id !== socketId) return;
+      if (!isCurrent()) return;
       if (data && Number.isFinite(data.serverTimeMs)) syncGameClock(data.serverTimeMs);
     } catch {
-      if (this.closed || socket !== this.socket || socket.id !== socketId) return;
+      if (!isCurrent()) return;
       useGameStore.getState().setConnection("failed");
       useGameStore.getState().setJoinError("auth_failed");
       return;

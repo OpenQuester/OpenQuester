@@ -11,6 +11,7 @@ import { QuestionState } from "domain/types/dto/game/state/QuestionState";
 import { BuzzerFalseStartEventPayload } from "domain/types/socket/events/game/BuzzerFalseStartEventPayload";
 import { QuestionAnswerEventPayload } from "domain/types/socket/events/game/QuestionAnswerEventPayload";
 import { User } from "infrastructure/database/models/User";
+import { socketCredentials } from "tests/e2e/harness/socketCredentials";
 import { createHttpTestClient } from "tests/e2e/harness/HttpTestClient";
 import { SocketGameTestSuite } from "tests/socket/game/utils/SocketGameTestSuite";
 import { INSTANT_BUZZER_SETTINGS } from "tests/socket/game/utils/SocketGameTestLobbyUtils";
@@ -51,7 +52,7 @@ describe("Buzzer rules", () => {
         const response = await createHttpTestClient(suite.serverUrl)
           .post("/v1/auth/socket")
           .set("Cookie", cookie)
-          .send({ socketId: socket.id });
+          .send(await socketCredentials(socket));
 
         expect(response.status).toBe(200);
         expect(response.body.serverTimeMs).toBeGreaterThanOrEqual(before);

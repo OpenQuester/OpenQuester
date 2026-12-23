@@ -345,7 +345,7 @@ export class DataMutationProcessor {
             id: JSON.stringify(mutation.userId),
             gameId: JSON.stringify(null)
           });
-          this.realtimeGateway.disconnectSocket(socketId);
+          this.realtimeGateway.disconnectSocket(socketId, mutation.userId);
           this.logger.info(`Forced disconnect for user ${mutation.userId}`, {
             prefix: LogPrefix.ACTION,
             userId: mutation.userId,

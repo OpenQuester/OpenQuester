@@ -11,6 +11,8 @@ import type { QuestionScriptDTO, QuestionScriptView } from "./questionScript";
  * the web client keeps its own precise copy here.
  */
 
+export const AUTH_CHALLENGE = "auth-challenge";
+
 export type PlayerRole = "showman" | "player" | "spectator";
 export type PlayerStatus = "in-game" | "disconnected";
 

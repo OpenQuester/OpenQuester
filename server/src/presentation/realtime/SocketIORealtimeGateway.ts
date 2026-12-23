@@ -8,14 +8,16 @@ import {
 import { SOCKET_RUNTIME_CONTEXT_UPDATE_EVENT } from "domain/constants/socket";
 import { ServerError } from "domain/errors/ServerError";
 
+const DISCONNECT_OWNED_SOCKET = "socket:disconnect-owned";
+
 export class SocketIORealtimeGateway implements RealtimeGateway {
   constructor(private readonly namespace: Namespace) {
-    this.namespace.on(
-      SOCKET_RUNTIME_CONTEXT_UPDATE_EVENT,
-      (update: SocketRuntimeContextUpdate) => {
-        this._applySocketContext(update);
-      }
-    );
+    this.namespace.on(DISCONNECT_OWNED_SOCKET, (socketId: string, userId: number) => {
+      this.disconnectLocalSocket(socketId, userId);
+    });
+    this.namespace.on(SOCKET_RUNTIME_CONTEXT_UPDATE_EVENT, (update: SocketRuntimeContextUpdate) => {
+      this._applySocketContext(update);
+    });
   }
 
   public publish(event: RealtimeEvent): void {
@@ -52,8 +54,17 @@ export class SocketIORealtimeGateway implements RealtimeGateway {
     this.namespace.in(socketId).socketsLeave(roomId);
   }
 
-  public disconnectSocket(socketId: string): void {
-    this.namespace.in(socketId).disconnectSockets(true);
+  public disconnectSocket(socketId: string, userId: number): void {
+    this.disconnectLocalSocket(socketId, userId);
+    this.namespace.serverSideEmit(DISCONNECT_OWNED_SOCKET, socketId, userId);
+  }
+
+  private disconnectLocalSocket(socketId: string, userId: number): void {
+    // A room can share a socket ID. Only its owning connection may be removed.
+    const socket = this.namespace.sockets.get(socketId);
+    if (socket?.userId === userId) {
+      socket.disconnect(true);
+    }
   }
 
   public updateSocketContext(update: SocketRuntimeContextUpdate): void {

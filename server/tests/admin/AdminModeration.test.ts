@@ -26,6 +26,7 @@ import { User } from "infrastructure/database/models/User";
 import { GameRepository } from "infrastructure/database/repositories/GameRepository";
 import { UserRepository } from "infrastructure/database/repositories/UserRepository";
 import { createHttpTestClient, type HttpTestClient } from "tests/e2e/harness/HttpTestClient";
+import { socketCredentials } from "tests/e2e/harness/socketCredentials";
 import { SocketGameTestSuite } from "tests/socket/game/utils/SocketGameTestSuite";
 import { SocketGameTestUtils } from "tests/socket/game/utils/SocketIOGameTestUtils";
 import {
@@ -614,8 +615,9 @@ describe("Admin panel moderation", () => {
           .spyOn(gateway, "disconnectSocket")
           .mockImplementation(() => undefined);
         const path = `/v1/admin/api/users/${user.id}`;
+        const credentials = await socketCredentials(fresh);
         const authenticate = (session: string) =>
-          http.post("/v1/auth/socket").set("Cookie", session).send({ socketId: fresh.id });
+          http.post("/v1/auth/socket").set("Cookie", session).send(credentials);
         try {
           await http.post(`${path}/ban`).set("Cookie", mod.cookie).expect(HttpStatus.OK);
           await authenticate(cookie[0]).expect(HttpStatus.UNAUTHORIZED);
@@ -627,7 +629,7 @@ describe("Admin panel moderation", () => {
           expect(await sessions.getSocketData(fresh.id!)).toBeNull();
           expect(await sessions.getSocketData(socket.id!)).toBeNull();
           expect(await sessions.findSocketIdByUserId(user.id)).toBeNull();
-          expect(disconnect).toHaveBeenCalledWith(socket.id);
+          expect(disconnect).toHaveBeenCalledWith(socket.id, user.id);
           await http.post(`${path}/unban`).set("Cookie", mod.cookie).expect(HttpStatus.OK);
           await authenticate(other.cookie[0]).expect(HttpStatus.UNAUTHORIZED);
           const denied = await utils.joinGameWithPasswordExpectError(
@@ -690,7 +692,7 @@ describe("Admin panel moderation", () => {
           await http
             .post("/v1/auth/socket")
             .set("Cookie", cookie[0])
-            .send({ socketId: socket.id })
+            .send(await socketCredentials(socket))
             .expect(200);
           const denied = scenario.waitForEvent<{ message: string }>(socket, SocketIOEvents.ERROR);
           lockToken = await releaseHeldGameLock(lockService, gameId, lockToken);
