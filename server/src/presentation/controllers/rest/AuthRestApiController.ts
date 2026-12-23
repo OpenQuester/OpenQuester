@@ -138,7 +138,7 @@ export class AuthRestApiController {
     }
     this.gameNamespace.serverSideEmit(SOCKET_RUNTIME_CONTEXT_UPDATE_EVENT, runtimeContext);
 
-    res.status(HttpStatus.OK).send();
+    res.status(HttpStatus.OK).json({ serverTimeMs: Date.now() });
   };
 
   /**

@@ -752,7 +752,7 @@
       "showmanWait": "The question is playing — the buzzer opens after it",
       "openBuzzer": "Open buzzer now",
       "showmanNextEarly": "The buzzer opens when the question finishes. Open it now to let players buzz early.",
-      "inDraw": "In the draw…"
+      "pending": "Waiting for the result…"
     },
     "answering": {
       "autoSubmitted": "<player>{{name}}</player> sent an answer — waiting for the result",
