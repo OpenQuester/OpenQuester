@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { timerStartDelay } from "@/lib/timer";
 import { useCountdown } from "@/lib/useCountdown";
 import { useGame, useGameState, useGameStoreApi, useSession } from "../../GameContext";
 
@@ -11,7 +12,8 @@ export function useTimedAnswer(event: "final-answer-submit" | "all-play-answer")
   const autoAttempted = useRef(false);
   const pending = useGameState((s) => s.pending?.action === event);
   const online = useGameState((s) => s.connection === "connected");
-  const disabled = session.state.isPaused || !online || pending;
+  const disabled =
+    session.state.isPaused || !online || pending || timerStartDelay(session.state.timer) > 0;
   const { left } = useCountdown(session.state.timer, session.state.isPaused);
 
   const submit = (value: string) => {

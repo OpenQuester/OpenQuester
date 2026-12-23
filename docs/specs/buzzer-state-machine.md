@@ -58,9 +58,13 @@ Per-game settings (`GameSettings`, chosen when the game is created):
   inside it takes part in a random draw when it closes; the winner is announced
   with `question-answer`. `first_wins` gives the answer to the first press the
   server receives. The server sends nothing back for a press that only joined
-  the draw, so the web keeps that player's buzzer locked ("In the draw…") until
-  `question-answer` or a phase change arrives (15 s safety timeout), instead
-  of the 5 s used for other actions.
+  the draw. The web shows "Waiting for the result…" until `question-answer`,
+  a phase change or that player's own `buzzer-false-start` (15 s safety timeout).
+  A false start replaces the pending state with the 3 s lock.
+- On every connection, `POST /v1/auth/socket` returns `serverTimeMs`. The web
+  advances that timestamp from receipt using a monotonic clock. This can delay
+  readiness by the response transit time. Device clock skew and subsequent
+  coarse HTTP Date headers cannot advance the buzzer.
 - A designated answerer (stake/secret winner) answers on press, without these
   rules. Pausing drops a pending window; players press again after the pause.
 - The showman can open the buzzer early (`buzzer-open`, no input, SHOWING

@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { api } from "@/api/client";
+import { recordServerDate } from "@/lib/clock";
+import { buzzerOpensIn, canBuzz } from "./selectors";
 import { BUZZ_PENDING_TIMEOUT_MS, GameConnection } from "./connection";
 import { ALICE, BOB, player, question, round, snapshot, timer } from "./fixtures";
 import type { FileType, QuestionFile } from "./protocol";
@@ -10,6 +13,9 @@ const { socket, listeners } = vi.hoisted(() => {
   return {
     listeners,
     socket: {
+      id: "first-connection",
+      timeout: vi.fn().mockReturnThis(),
+      emitWithAck: vi.fn(),
       connected: true,
       on: vi.fn((name: string, listener: (payload: unknown) => void) =>
         listeners.set(name, listener),
@@ -22,6 +28,7 @@ const { socket, listeners } = vi.hoisted(() => {
 });
 
 vi.mock("socket.io-client", () => ({ io: () => socket }));
+vi.mock("@/api/client", () => ({ api: { POST: vi.fn() } }));
 
 let connection: GameConnection;
 let images: HTMLImageElement[];
@@ -30,6 +37,9 @@ let media: HTMLMediaElement[];
 beforeEach(() => {
   vi.useFakeTimers();
   socket.connected = true;
+  socket.id = "first-connection";
+  socket.emitWithAck.mockReset();
+  vi.mocked(api.POST).mockReset();
   socket.disconnect.mockClear();
   images = [];
   media = [];
@@ -72,6 +82,43 @@ function receiveQuestion(files: QuestionFile[]) {
     }),
   );
 }
+
+describe("connection authentication", () => {
+  it("binds the acknowledged challenge to the current connection before joining", async () => {
+    const challenge = "a".repeat(64);
+    socket.emitWithAck.mockResolvedValueOnce(challenge);
+    vi.mocked(api.POST).mockResolvedValueOnce({
+      response: new Response(),
+      data: { serverTimeMs: Date.now() },
+    });
+    listeners.get("connect")?.(undefined);
+    expect(socket.emit).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(socket.emitWithAck).toHaveBeenCalledWith("auth-challenge");
+    expect(api.POST).toHaveBeenCalledWith("/v1/auth/socket", {
+      body: { socketId: socket.id, challenge },
+    });
+    expect(socket.emit).toHaveBeenCalledWith("join", expect.objectContaining({ gameId: "ABCD" }));
+  });
+
+  it("discards an acknowledgement from a previous connection on the same client", async () => {
+    socket.emitWithAck.mockResolvedValueOnce("a".repeat(64));
+    listeners.get("connect")?.(undefined);
+    socket.id = "second-connection";
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.POST).not.toHaveBeenCalled();
+    expect(socket.emit).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed challenge without joining", async () => {
+    socket.emitWithAck.mockRejectedValueOnce(new Error("timeout"));
+    listeners.get("connect")?.(undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.POST).not.toHaveBeenCalled();
+    expect(socket.emit).not.toHaveBeenCalled();
+    expect(useGameStore.getState().connection).toBe("failed");
+  });
+});
 
 describe("confirmed game exit", () => {
   it("waits for this player's leave and ignores other leaves, phase changes and repeat clicks", () => {
@@ -513,8 +560,22 @@ describe("spectator seat selection", () => {
 describe("buzz lock during the random draw", () => {
   beforeEach(() => {
     listeners.get("game-data")?.(
-      snapshot({ questionState: "showing", currentQuestion: question(100) }),
+      snapshot({ currentRound: round(), questionState: "showing", currentQuestion: question(100) }),
     );
+  });
+
+  it("ends pending only for my false start and lets me retry after the lock", () => {
+    connection.emit("question-answer");
+    listeners.get("buzzer-false-start")?.({ playerId: BOB, lockMs: 3000 });
+    expect(useGameStore.getState().pending?.action).toBe("question-answer");
+    listeners.get("buzzer-false-start")?.({ playerId: ALICE, lockMs: 3000 });
+    expect(useGameStore.getState().pending).toBeNull();
+    const session = useGameStore.getState().session!;
+    expect(canBuzz(session, ALICE).ok).toBe(false);
+    vi.advanceTimersByTime(3000);
+    expect(canBuzz(session, ALICE).ok).toBe(true);
+    connection.emit("question-answer");
+    expect(useGameStore.getState().pending?.action).toBe("question-answer");
   });
 
   it("stays locked past the normal wait until the draw names who answers", async () => {
@@ -537,5 +598,29 @@ describe("buzz lock during the random draw", () => {
     await vi.advanceTimersByTimeAsync(BUZZ_PENDING_TIMEOUT_MS);
 
     expect(useGameStore.getState().pending).toBeNull();
+  });
+
+  it("opens at the server boundary even when the device is 800 ms ahead", async () => {
+    const serverTimeMs = Date.now() - 800;
+    socket.emitWithAck.mockResolvedValueOnce("a".repeat(64));
+    vi.mocked(api.POST).mockResolvedValueOnce({ response: new Response(), data: { serverTimeMs } });
+    listeners.get("connect")?.(undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(socket.emit).toHaveBeenCalledWith("join", expect.objectContaining({ gameId: "ABCD" }));
+    listeners.get("game-data")?.(
+      snapshot({
+        questionState: "showing",
+        currentQuestion: question(100),
+        currentRound: round(),
+        timer: { ...timer(), startedAt: new Date(serverTimeMs).toISOString() },
+        buzzerOpensAtMs: 3000,
+      }),
+    );
+    const session = useGameStore.getState().session!;
+    recordServerDate(new Date(serverTimeMs).toUTCString(), Date.now(), Date.now());
+    vi.advanceTimersByTime(2999);
+    expect(buzzerOpensIn(session)).toBe(1);
+    vi.advanceTimersByTime(1);
+    expect(buzzerOpensIn(session)).toBe(0);
   });
 });

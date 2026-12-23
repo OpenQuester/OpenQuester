@@ -339,10 +339,7 @@ export class GameRepository {
   }
 
   public async getGameListItem(game: Game): Promise<GameListItemDTO> {
-    const createdBy = await this.userRepository.get(game.createdBy, {
-      select: ["id", "username"],
-      relations: []
-    });
+    const createdBy = await this.userRepository.getCreatorForGameList(game.createdBy);
 
     const packMeta = await this.packageStore.getMeta(game.id);
 

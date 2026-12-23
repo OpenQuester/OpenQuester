@@ -391,9 +391,11 @@ export function pointPicture(question: Question | null | undefined): string | nu
 }
 
 /** The answer window follows the authoritative lead and presentation, regardless of false starts. */
-export function answerWindowOpensIn(session: GameSession): number {
+export function answerWindowOpensIn(
+  session: GameSession,
+  now = (session.state.isPaused ? session.state.pausedAt : null) ?? serverNow(),
+): number {
   const state = session.state;
-  const now = (state.isPaused ? state.pausedAt : null) ?? serverNow();
   // The script has already advanced past presentation when it asks for an answer.
   if (state.scriptView?.waitingFor === "answer") return timerStartDelay(state.timer, now);
   const phase = phaseOf(session);

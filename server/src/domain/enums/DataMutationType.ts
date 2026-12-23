@@ -36,6 +36,9 @@ export enum DataMutationType {
   /** Delete game entity from Redis (DEL game:{gameId}) */
   DELETE_GAME = "delete-game",
 
+  /** Revoke membership without ending socket authentication. */
+  REMOVE_GAME_ACCESS = "remove-game-access",
+
   /** Force disconnect a user's socket */
   DISCONNECT_SOCKET = "disconnect-socket"
 }

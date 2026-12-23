@@ -17,7 +17,6 @@ import { GameActionBroadcastService } from "application/services/broadcast/GameA
 import { GameService } from "application/services/game/GameService";
 import { PackageService } from "application/services/package/PackageService";
 import { PermissionService } from "application/services/permission/PermissionService";
-import { SocketGameContextService } from "application/services/socket/SocketGameContextService";
 import { UserService } from "application/services/user/UserService";
 import { SESSION_SECRET_LENGTH } from "domain/constants/session";
 import { SOCKET_GAME_NAMESPACE, SOCKET_ROOT_NAMESPACE } from "domain/constants/socket";
@@ -276,7 +275,6 @@ export class ServeApi {
       adminService: container.resolve(AdminService),
       adminDiagnosticsService: container.resolve(AdminDiagnosticsService),
       adminGameService: container.resolve(AdminGameService),
-      socketGameContextService: container.resolve(SocketGameContextService),
       gameActionExecutor: container.resolve(GameActionExecutor)
     };
 
@@ -338,7 +336,6 @@ export class ServeApi {
 
     const dispatcher = new SocketActionDispatcher(
       deps.gameActionExecutor,
-      deps.socketGameContextService,
       deps.socketUserDataService,
       broadcastService,
       metricsService,

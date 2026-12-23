@@ -9,7 +9,7 @@ import { PlayerRole } from "domain/types/game/PlayerRole";
 import { type ChatMessageBroadcastData } from "domain/types/socket/events/SocketEventInterfaces";
 import { SocketChatRepository } from "infrastructure/database/repositories/socket/SocketChatRepository";
 import { ChatMessageInputData } from "domain/types/socket/chat/ChatMessageInputData";
-import { asUserId } from "domain/types/ids";
+import { GameValidator } from "domain/validators/GameValidator";
 
 /**
  * Handles chat messages.
@@ -29,15 +29,19 @@ export class ChatMessageUseCase implements GameActionHandler<
   public async execute(
     ctx: ActionExecutionContext<ChatMessageInputData>
   ): Promise<ActionHandlerResult<ChatMessageBroadcastData>> {
-    const { game, userData, action } = ctx;
-    const userId = asUserId(userData!.id);
-
-    const player = game.getPlayer(userId, { fetchDisconnected: true });
-
-    this.validateMuteState(game.isPlayerMuted(userId), userData?.mutedUntil);
+    GameValidator.validatePlayerAuthenticated(ctx);
+    const { game, currentPlayer, userData, action } = ctx;
+    const userId = userData.id;
+    if (userData.gameId !== game.id || currentPlayer.meta.id !== userId) {
+      throw new ClientError(ClientResponse.NOT_IN_GAME);
+    }
+    if (currentPlayer.isBanned) {
+      throw new ClientError(ClientResponse.YOU_ARE_BANNED);
+    }
+    this.validateMuteState(game.isPlayerMuted(userId), userData.mutedUntil);
 
     // Check spectator restrictions only when someone is answering
-    const isSpectator = player?.role === PlayerRole.SPECTATOR;
+    const isSpectator = currentPlayer.role === PlayerRole.SPECTATOR;
     const someoneIsAnswering = game.gameState.answeringPlayer !== null;
 
     if (isSpectator && someoneIsAnswering) {
@@ -45,7 +49,8 @@ export class ChatMessageUseCase implements GameActionHandler<
     }
 
     const chatMessage = await this.socketChatRepository.saveChatMessage({
-      gameId: action.gameId,
+      gameId: game.id,
+      socketId: action.socketId,
       message: action.payload.message.trim(),
       gameCreatedAt: game.createdAt,
       user: userId

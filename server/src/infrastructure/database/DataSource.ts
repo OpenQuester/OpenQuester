@@ -70,6 +70,7 @@ import { AddPackageUploadStatus_0_30_0_1792600000000 as AddPackageUploadStatus }
 import { AddCorrectChoiceOrder_0_31_0_1792700000000 as AddCorrectChoiceOrder } from "./migrations/0.31.0_AddCorrectChoiceOrder_1792700000000";
 import { AddQuestionContentFields_0_32_0_1793200000000 as AddQuestionContentFields } from "./migrations/0.32.0_AddQuestionContentFields_1793200000000";
 import { AddMediaPlaybackSetting_0_33_0_1793300000000 as AddMediaPlaybackSetting } from "./migrations/0.33.0_AddMediaPlaybackSetting_1793300000000";
+import { AccountSessions_0_34_7_1794418572618 as AccountSessions } from "infrastructure/database/migrations/0.34.7_AccountSessions_1794418572618";
 import { AddQuestionRealPrice_0_34_0_1794418572611 as AddQuestionRealPrice } from "infrastructure/database/migrations/0.34.0_AddQuestionRealPrice_1794418572611";
 import { AddSecretRules_0_34_1_1794418572612 as AddSecretRules } from "infrastructure/database/migrations/0.34.1_AddSecretRules_1794418572612";
 import { AddOptionSourceLabel_0_34_2_1794418572613 as AddOptionSourceLabel } from "infrastructure/database/migrations/0.34.2_AddOptionSourceLabel_1794418572613";
@@ -150,8 +151,8 @@ try {
     prefix: LogPrefix.SERVER,
     message
   });
-  // Bravely exit from process since it's migration process created by TypeORM
-  process.exit(0);
+  // Propagate invalid startup configuration to the server or migration runner.
+  throw err;
 }
 
 /** TypeORM's data source. Used for all DB operations */
@@ -225,6 +226,7 @@ export const AppDataSource = new DataSource({
     AddCorrectChoiceOrder,
     AddQuestionContentFields,
     AddMediaPlaybackSetting,
+    AccountSessions,
     AddQuestionRealPrice,
     AddSecretRules,
     AddOptionSourceLabel,
