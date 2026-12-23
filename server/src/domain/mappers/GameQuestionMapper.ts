@@ -1,3 +1,6 @@
+import { ClientResponse } from "domain/enums/ClientResponse";
+import { ClientError } from "domain/errors/ClientError";
+import type { GameStateQuestionDTO } from "domain/types/dto/game/state/GameStateQuestionDTO";
 import { PackageQuestionType } from "domain/enums/package/QuestionType";
 import { QuestionContentPlanLogic } from "domain/logic/question/QuestionContentPlanLogic";
 import { Game } from "domain/entities/game/Game";
@@ -110,20 +113,12 @@ export class GameQuestionMapper {
     );
   }
 
-  public static setQuestionPlayed(game: Game, questionID: number, themeId: number) {
-    const question = this._getQuestionFromCurrentRound(game, questionID, themeId);
-
-    if (!question) {
-      return;
-    }
-
-    question.isPlayed = true;
+  public static setQuestionPlayed(game: Game, questionId: number, themeId: number): void {
+    this.requireBoardQuestion(game, questionId, themeId).isPlayed = true;
   }
 
-  public static isQuestionPlayed(game: Game, questionID: number, themeId: number) {
-    const question = this._getQuestionFromCurrentRound(game, questionID, themeId);
-
-    return question ? question.isPlayed : undefined;
+  public static isQuestionPlayed(game: Game, questionId: number, themeId: number): boolean {
+    return this.requireBoardQuestion(game, questionId, themeId).isPlayed;
   }
 
   public static getPlayedAndAllQuestions(gameState: GameStateDTO) {
@@ -146,19 +141,17 @@ export class GameQuestionMapper {
     return { played, all };
   }
 
-  private static _getQuestionFromCurrentRound(game: Game, questionID: number, themeId: number) {
-    const currentRound = game.gameState.currentRound;
-
-    if (!currentRound) {
-      return;
+  private static requireBoardQuestion(
+    game: Game,
+    questionId: number,
+    themeId: number
+  ): GameStateQuestionDTO {
+    const theme = game.gameState.currentRound?.themes.find((item) => item.id === themeId);
+    const cell = theme?.questions.find((item) => item.id === questionId);
+    if (!cell || typeof cell.isPlayed !== "boolean") {
+      throw new ClientError(ClientResponse.QUESTION_NOT_FOUND);
     }
 
-    const theme = currentRound.themes.find((theme) => theme.id === themeId);
-
-    if (!theme) {
-      return;
-    }
-
-    return theme.questions.find((question) => question.id === questionID);
+    return cell;
   }
 }
