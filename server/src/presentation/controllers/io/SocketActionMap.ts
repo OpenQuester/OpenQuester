@@ -77,7 +77,7 @@ export interface SocketActionEntry {
   /**
    * Joi input validator. When present the dispatcher calls it before
    * building the action; on failure the error is emitted to the socket.
-   * When absent the raw payload is forwarded as-is (empty-input events).
+   * When absent only an empty payload is accepted after script metadata is removed.
    */
   readonly inputValidator?: (data: unknown) => unknown;
 

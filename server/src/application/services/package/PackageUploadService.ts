@@ -1,14 +1,12 @@
 import { inject, singleton } from "tsyringe";
 
 import { DI_TOKENS } from "shared/di/tokens";
-import { PackageStorageService } from "application/services/package/PackageStorageService";
+import { UploadLinkService } from "application/services/storage/UploadLinkService";
 import {
   PackageUploadRefreshGate,
   UPLOAD_CHECK_BUDGET_MS
 } from "application/services/package/PackageUploadRefreshGate";
 import { StorageQuotaService } from "application/services/storage/StorageQuotaService";
-import { PACKAGE_DETAILED_RELATIONS, PACKAGE_SELECT_FIELDS } from "domain/constants/package";
-import { UPLOAD_PACKAGE_LINKS_EXPIRES_IN } from "domain/constants/storage";
 import { ClientResponse } from "domain/enums/ClientResponse";
 import { HttpStatus } from "domain/enums/HttpStatus";
 import { PackageUploadStatus } from "domain/enums/package/PackageUploadStatus";
@@ -17,9 +15,10 @@ import { PackageUploadCheckDeferredError } from "domain/errors/PackageUploadChec
 import { type PackageUploadStateDTO } from "domain/types/dto/package/PackageUploadStateDTO";
 import { type StorageFilename } from "domain/types/file/FileLocation";
 import { PackageRepository } from "infrastructure/database/repositories/PackageRepository";
+import { type User } from "infrastructure/database/models/User";
+import { UploadReservationRepository } from "infrastructure/database/repositories/UploadReservationRepository";
 import { StorageRepository } from "infrastructure/database/repositories/StorageRepository";
 import type { Package } from "infrastructure/database/models/package/Package";
-import { S3FileUrlBuilder } from "infrastructure/storage/S3FileUrlBuilder";
 import { StorageUtils } from "infrastructure/utils/StorageUtils";
 import { type ILogger } from "shared/logging/ILogger";
 import { LogPrefix } from "shared/logging/LogPrefix";
@@ -51,9 +50,9 @@ export class PackageUploadService {
     private readonly packageRepository: PackageRepository,
     private readonly storageRepository: StorageRepository,
     private readonly storageQuotaService: StorageQuotaService,
-    private readonly packageStorageService: PackageStorageService,
+    private readonly uploadLinks: UploadLinkService,
+    private readonly reservations: UploadReservationRepository,
     private readonly refreshGate: PackageUploadRefreshGate,
-    private readonly fileUrlBuilder: S3FileUrlBuilder,
     @inject(DI_TOKENS.Logger) private readonly logger: ILogger
   ) {
     //
@@ -82,12 +81,17 @@ export class PackageUploadService {
   }
 
   /** Reuse the version read during authorization and verify it again before returning links. */
-  public async getState(version: UploadVersion): Promise<PackageUploadStateDTO> {
+  public async getState(version: UploadVersion, owner: User): Promise<PackageUploadStateDTO> {
     const check = await this.checkUpload(version);
-    const links = await this.packageStorageService.generateUploadLinks(
-      check.pending,
-      UPLOAD_PACKAGE_LINKS_EXPIRES_IN
-    );
+    const missing = distinctHashes(check.pending);
+    const sizes = await this.storageRepository.getUploadSizes(version.id, missing);
+    let links: Record<string, string> = {};
+    if (sizes.size) {
+      const media = await this.packageRepository.getPackageMedia(version.id);
+      const plan = await this.storageQuotaService.planResume(owner, media, version.id, sizes);
+      await this.reservations.reservePackage(plan);
+      links = await this.uploadLinks.sign(plan);
+    }
     await this.assertUploadVersion(version.id, version.upload_started_at?.getTime() ?? null);
 
     return {
@@ -95,7 +99,7 @@ export class PackageUploadService {
       status: check.status,
       totalFiles: check.totalFiles,
       uploadedFiles: check.totalFiles - check.pending.length,
-      missing: Object.keys(links),
+      missing,
       ...(check.unchecked.length > 0 && { unchecked: check.unchecked }),
       uploadLinks: links
     };
@@ -121,7 +125,7 @@ export class PackageUploadService {
       const files = await this.storageRepository.getPackageFilenames(packageId);
       return {
         status: PackageUploadStatus.READY,
-        totalFiles: new Set(files.map(StorageUtils.getFileHash)).size,
+        totalFiles: new Set(files.map(StorageUtils.storedFileHash)).size,
         pending: [],
         unchecked: []
       };
@@ -240,8 +244,8 @@ export class PackageUploadService {
   private async getUploadPackage(packageId: number): Promise<Package> {
     const pack = await this.packageRepository.get(
       packageId,
-      [...PACKAGE_SELECT_FIELDS, "upload_started_at"],
-      PACKAGE_DETAILED_RELATIONS
+      ["id", "upload_status", "upload_started_at"],
+      ["author"]
     );
     if (!pack) {
       throw new ClientError(ClientResponse.PACKAGE_NOT_FOUND, HttpStatus.NOT_FOUND);
@@ -257,20 +261,8 @@ export class PackageUploadService {
     if (files.some((file) => !file.verified) || !pack.author) {
       return PackageUploadStatus.UPLOADING;
     }
-    await this.storageQuotaService.assertStoredPackageFits(
-      pack.author,
-      {
-        logo: pack.logoDTO(this.fileUrlBuilder),
-        rounds: pack.rounds.map((round) => ({
-          themes: round.themes.map((theme) => ({
-            questions: theme.questions.map((question) =>
-              question.toDTO(this.fileUrlBuilder, { fetchIds: false })
-            )
-          }))
-        }))
-      },
-      pack.id
-    );
+    const media = await this.packageRepository.getPackageMedia(pack.id);
+    await this.storageQuotaService.assertStoredPackageFits(pack.author, media, pack.id);
     // A concurrent replacement must be checked using its own content and limits.
     return (await this.packageRepository.markUploadReady(pack.id, pack.upload_started_at))
       ? PackageUploadStatus.READY

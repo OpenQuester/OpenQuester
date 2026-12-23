@@ -12,6 +12,6 @@ export interface PackageUploadStateDTO {
   missing: string[];
   /** Subset of missing whose presence is unknown due to a timeout or storage failure. */
   unchecked?: string[];
-  /** A fresh upload link per missing MD5. */
+  /** A length-bound link for each missing MD5 with an approved size. */
   uploadLinks: Record<string, string>;
 }

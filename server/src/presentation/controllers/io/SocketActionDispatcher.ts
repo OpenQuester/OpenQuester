@@ -2,8 +2,9 @@ import { type Socket } from "socket.io";
 
 import { GameActionExecutor } from "application/executors/GameActionExecutor";
 import { GameActionBroadcastService } from "application/services/broadcast/GameActionBroadcastService";
-import { SocketGameContextService } from "application/services/socket/SocketGameContextService";
 import { ClientResponse } from "domain/enums/ClientResponse";
+import { GameActionType } from "domain/enums/GameActionType";
+import { HttpStatus } from "domain/enums/HttpStatus";
 import { ClientError } from "domain/errors/ClientError";
 import { ErrorController } from "domain/errors/ErrorController";
 import { type GameAction } from "domain/types/action/GameAction";
@@ -27,7 +28,7 @@ import { asUserId } from "domain/types/ids";
  * For every entry in {@link SOCKET_ACTION_MAP} the dispatcher registers
  * one `socket.on(event, ...)` listener that:
  *
- * 1. Resolves the userId (cached on socket, fallback to Redis session).
+ * 1. Resolves the current Redis binding, even if the socket has cached context.
  * 2. Register `socket.on` action callback for every event
  * 3. Inside callback: validates the input payload (Joi, if a validator is configured).
  * 4. Resolves the gameId (by strategy: session or payload).
@@ -41,7 +42,6 @@ import { asUserId } from "domain/types/ids";
 export class SocketActionDispatcher {
   constructor(
     private readonly actionExecutor: GameActionExecutor,
-    private readonly socketGameContextService: SocketGameContextService,
     private readonly socketUserDataService: SocketUserDataService,
     private readonly broadcastService: GameActionBroadcastService,
     private readonly metricsService: MetricsService,
@@ -78,13 +78,14 @@ export class SocketActionDispatcher {
       const startTime = Date.now();
 
       try {
-        await this.resolveUserId(socket);
-
-        if (socket.userId === undefined) {
+        const session = await this.socketUserDataService.getSocketData(socket.id);
+        if (!session?.id || (socket.userId !== undefined && socket.userId !== session.id)) {
           throw new ClientError(ClientResponse.SOCKET_USER_NOT_AUTHENTICATED);
         }
-
-        logContext.userId = socket.userId;
+        socket.userId = session.id;
+        socket.gameId = session.gameId;
+        socket.mutedUntil = session.mutedUntil ?? null;
+        logContext.userId = session.id;
 
         this.logger.debug(`Socket event received: ${entry.event}`, {
           prefix: LogPrefix.SOCKET,
@@ -92,44 +93,12 @@ export class SocketActionDispatcher {
           socketId: socket.id
         });
 
-        // 1. Validate input
-        let scriptStep: number | undefined;
-        let scriptQuestionId: number | undefined;
-        let input = rawData;
-        if (
-          rawData &&
-          typeof rawData === "object" &&
-          !Array.isArray(rawData) &&
-          "scriptStep" in rawData
-        ) {
-          const {
-            scriptStep: suppliedStep,
-            scriptQuestionId: suppliedQuestionId,
-            ...rest
-          } = rawData as Record<string, unknown>;
-          if (
-            typeof suppliedQuestionId !== "number" ||
-            !Number.isSafeInteger(suppliedQuestionId) ||
-            suppliedQuestionId <= 0
-          ) {
-            throw new ClientError(ClientResponse.VALIDATION_ERROR);
-          }
-          if (
-            typeof suppliedStep !== "number" ||
-            !Number.isInteger(suppliedStep) ||
-            suppliedStep < 0 ||
-            suppliedStep > 128
-          ) {
-            throw new ClientError(ClientResponse.VALIDATION_ERROR);
-          }
-          scriptQuestionId = suppliedQuestionId;
-          scriptStep = suppliedStep;
-          input = rest;
-        }
-        const payload = entry.inputValidator ? entry.inputValidator(input) : (input ?? {});
+        const { payload, scriptStep, scriptQuestionId } = this.validateInput(entry, rawData);
 
         // 2. Resolve gameId
-        const gameId = await this.resolveGameId(socket, entry, payload);
+        const gameId = entry.gameIdStrategy === GameIdStrategy.FROM_PAYLOAD
+          ? (payload as { gameId: string }).gameId
+          : session.gameId;
 
         // 3. Handle gameId existence
         // TODO: Maybe will need to approve that game exists, unless handled later on
@@ -142,12 +111,19 @@ export class SocketActionDispatcher {
             this.recordMetrics(entry.event, "success", startTime);
             return;
           }
-          throw new ClientError(ClientResponse.GAME_NOT_FOUND);
+          throw new ClientError(
+            entry.gameIdStrategy === GameIdStrategy.FROM_SESSION
+              ? ClientResponse.NOT_IN_GAME
+              : ClientResponse.GAME_NOT_FOUND
+          );
         }
 
         // 4. Build action
-        const action = this.buildAction(socket, entry, payload, gameId);
-        if (scriptStep !== undefined) { action.scriptStep = scriptStep; action.scriptQuestionId = scriptQuestionId; }
+        const action = this.buildAction(socket, entry, payload, gameId, session.sessionVersion ?? 0);
+        if (scriptStep !== undefined) {
+          action.scriptStep = scriptStep;
+          action.scriptQuestionId = scriptQuestionId;
+        }
 
         // 5. Submit
         await (entry.directExecution
@@ -164,66 +140,51 @@ export class SocketActionDispatcher {
   }
 
   // ════════════════════════════════════════════════════════════════════════
-  //  UserId resolution
-  // ════════════════════════════════════════════════════════════════════════
-
-  /**
-   * Ensure socket runtime context is populated. In multi-instance deployments
-   * the HTTP auth request may land on a different instance, so the first event
-   * lazily fetches the Redis session once and caches it on the live socket.
-   */
-  private async resolveUserId(socket: Socket): Promise<void> {
-    if (
-      socket.userId !== undefined &&
-      socket.gameId !== undefined &&
-      socket.mutedUntil !== undefined
-    ) {
-      return;
-    }
-
-    const data = await this.socketUserDataService.getSocketData(socket.id);
-    if (data?.id) {
-      socket.userId = data.id;
-      socket.gameId = data.gameId;
-      socket.mutedUntil = data.mutedUntil ?? null;
-    }
-  }
-
-  // ════════════════════════════════════════════════════════════════════════
-  //  GameId resolution
-  // ════════════════════════════════════════════════════════════════════════
-
-  private async resolveGameId(
-    socket: Socket,
-    entry: SocketActionEntry,
-    payload: unknown
-  ): Promise<string | null> {
-    switch (entry.gameIdStrategy) {
-      case GameIdStrategy.FROM_SESSION:
-        if (socket.gameId !== undefined) {
-          return socket.gameId;
-        }
-        {
-          const gameId = await this.socketGameContextService.getGameIdForSocket(socket.id);
-          socket.gameId = gameId;
-
-          return gameId;
-        }
-
-      case GameIdStrategy.FROM_PAYLOAD:
-        return (payload as Record<string, unknown>)?.gameId as string | null;
-    }
-  }
-
-  // ════════════════════════════════════════════════════════════════════════
   //  Action builder
   // ════════════════════════════════════════════════════════════════════════
+
+  private validateInput(entry: SocketActionEntry, rawData: unknown) {
+    // Socket.IO supplies a transport reason for disconnect. It is never game input.
+    const input = entry.actionType === GameActionType.DISCONNECT ? {} : (rawData ?? {});
+    if (typeof input !== "object" || Object.getPrototypeOf(input) !== Object.prototype) {
+      throw new ClientError(ClientResponse.VALIDATION_ERROR, HttpStatus.BAD_REQUEST, {
+        error: "Expected an object"
+      });
+    }
+
+    const { scriptStep, scriptQuestionId, ...body } = input as Record<string, unknown>;
+    if (!entry.inputValidator && Object.keys(body).length !== 0) {
+      throw new ClientError(ClientResponse.VALIDATION_ERROR, HttpStatus.BAD_REQUEST, {
+        error: "Expected an empty command"
+      });
+    }
+    const payload = entry.inputValidator ? entry.inputValidator(body) : {};
+    if (scriptStep === undefined && scriptQuestionId === undefined) {
+      return { payload };
+    }
+    const validStep =
+      typeof scriptStep === "number" &&
+      Number.isInteger(scriptStep) &&
+      scriptStep >= 0 &&
+      scriptStep <= 128;
+    const validQuestion =
+      typeof scriptQuestionId === "number" &&
+      Number.isSafeInteger(scriptQuestionId) &&
+      scriptQuestionId > 0;
+    if (!validStep || !validQuestion) {
+      throw new ClientError(ClientResponse.VALIDATION_ERROR, HttpStatus.BAD_REQUEST, {
+        error: "Invalid script step or question ID"
+      });
+    }
+    return { payload, scriptStep, scriptQuestionId };
+  }
 
   private buildAction(
     socket: Socket,
     entry: SocketActionEntry,
     payload: unknown,
-    gameId: string
+    gameId: string,
+    sessionVersion: number
   ): GameAction {
     const userGameId =
       entry.gameIdStrategy === GameIdStrategy.FROM_PAYLOAD ? (socket.gameId ?? null) : gameId;
@@ -238,6 +199,7 @@ export class SocketActionDispatcher {
       payload,
       userData: {
         id: asUserId(socket.userId!),
+        sessionVersion,
         gameId: userGameId,
         mutedUntil: socket.mutedUntil ?? null
       }

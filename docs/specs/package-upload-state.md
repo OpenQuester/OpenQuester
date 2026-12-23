@@ -25,6 +25,11 @@ be played, and its author can finish the upload later.
   confirmed and its measured sizes pass the file, package, author and bucket
   limits. Already confirmed files need no new upload. The response carries
   `uploadStatus`.
+- Verification reads the upload version and author, then checks measured quotas
+  using only filenames and their media kinds. Logo, question media, answer
+  media and choice images are read separately. Detailed reads use a single
+  database snapshot with separate relation queries so sibling collections
+  cannot multiply each other's rows.
 - Public package reads and game creation or package changes use the saved
   status. Verification runs through the author/editor-only
   `GET /v1/packages/{id}/upload` and the five-minute `PackageUploadCheckJob`.
@@ -64,16 +69,23 @@ Estimates are advisory; server limits use actual prepared sizes.
 
 `GET /v1/packages/{id}/upload` (author or `edit_package`) returns
 `{ id, status, totalFiles, uploadedFiles, missing, uploadLinks, unchecked? }`
-with fresh links for unconfirmed MD5s. The optional `unchecked` list identifies
+with fresh links only for unconfirmed MD5s with positive declared byte lengths
+on the current version. Links bind the exact length, digest and no-overwrite
+condition. Missing media without a grant stays in `missing`. Replace the content
+with its `fileSizes` to authorize transfer, including for older interrupted
+uploads. See `storage-limits.md` for reservation limits and expiry.
+The optional `unchecked` list identifies
 files in `missing` whose presence is unknown after a storage error or timeout.
-Both lists use the lowercase MD5 keys of `uploadLinks`, including for legacy
+Both lists use lowercase MD5s, including for legacy
 filenames with extensions. Progress counts distinct storage objects. Repeated
 references share one HEAD request and one signed link per check.
 A check already in progress, cooling down, or made
 stale by a replacement returns **429**. If the shared verification slots or
 Redis are unavailable it returns **503**. Both responses set `Retry-After: 2`.
-The web app retries the status request up to twice. A manual retry keeps the
-selected package ID. After a partial check, the author can check again
+The endpoint exposes `Retry-After` to cross-origin clients. The web app retries
+these transient failures up to twice. It reports **429** without a retry hint
+immediately, including when the account has exhausted its reservations.
+A manual retry keeps the selected package ID. After a partial check, the author can check again
 without selecting the archive or resending successful uploads. Measured
 quota errors remain visible with the saved package. The editor offers hosting
 only after confirmation.

@@ -12,15 +12,18 @@ import {
 import { container } from "tsyringe";
 import { type DataSource, type Repository } from "typeorm";
 
+import { StorageCleanupService } from "application/services/storage/StorageCleanupService";
 import { PackageUploadCheckJob } from "application/jobs/PackageUploadCheckJob";
 import { PackageUploadRefreshGate } from "application/services/package/PackageUploadRefreshGate";
 import { PackageUploadService } from "application/services/package/PackageUploadService";
 import { RedisService } from "application/services/redis/RedisService";
 import { StorageQuotaService } from "application/services/storage/StorageQuotaService";
 import { AgeRestriction } from "domain/enums/game/AgeRestriction";
+import { PackageFileType } from "domain/enums/package/PackageFileType";
 import { PackageUploadStatus } from "domain/enums/package/PackageUploadStatus";
 import { Permissions } from "domain/enums/Permissions";
 import { type PackageDTO } from "domain/types/dto/package/PackageDTO";
+import { validatePackageUploadLimits } from "domain/validators/validatePackageContentLimits";
 import { UserCacheStore } from "infrastructure/cache/UserCacheStore";
 import { File } from "infrastructure/database/models/File";
 import { Package } from "infrastructure/database/models/package/Package";
@@ -103,8 +106,11 @@ describe("Package upload state", () => {
     return data;
   }
 
-  const createGame = (cookie: string, packageId: number) =>
-    http.post("/v1/games").set("Cookie", cookie).send({
+  // These race tests await a second HTTP request inside the first one.
+  const nestedRequestClient = () => createHttpTestClient(harness.serverUrl, 4_000);
+
+  const createGame = (cookie: string, packageId: number, client = http) =>
+    client.post("/v1/games").set("Cookie", cookie).send({
       title: "Upload state game",
       packageId,
       isPrivate: false,
@@ -118,7 +124,7 @@ describe("Package upload state", () => {
     const created = await http
       .post("/v1/packages")
       .set("Cookie", cookie)
-      .send({ content: packageWith(user, files) });
+      .send({ content: packageWith(user, files), fileSizes: { [files[0]]: 100, [files[1]]: 100 } });
     expect(created.status).toBe(200);
     expect(created.body.uploadStatus).toBe("uploading");
     const id = created.body.id as number;
@@ -146,8 +152,14 @@ describe("Package upload state", () => {
 
     const head = jest.mocked(container.resolve(S3ObjectStorage).headObject);
     head.mockClear();
-    const deferred = await http.get(`/v1/packages/${id}/upload`).set("Cookie", cookie);
+    const origin = "http://localhost:5173";
+    const deferred = await http
+      .get(`/v1/packages/${id}/upload`)
+      .set("Origin", origin)
+      .set("Cookie", cookie);
     expect(deferred.status).toBe(429);
+    expect(deferred.headers["access-control-allow-origin"]).toBe(origin);
+    expect(deferred.headers["access-control-expose-headers"]).toMatch(/\bretry-after\b/i);
     expect(deferred.headers["retry-after"]).toBe("2");
     expect(head).not.toHaveBeenCalled();
   });
@@ -161,7 +173,10 @@ describe("Package upload state", () => {
     const created = await http
       .post("/v1/packages")
       .set("Cookie", cookie)
-      .send({ content: packageWith(user, [filename, filename, hash]) })
+      .send({
+        content: packageWith(user, [filename, filename, hash]),
+        fileSizes: { [filename]: 100 }
+      })
       .expect(200);
     expect(sign).toHaveBeenCalledTimes(1);
     expect(sign.mock.calls[0][0].key).toBe(`b/bb/${hash}`);
@@ -224,12 +239,16 @@ describe("Package upload state", () => {
     const editPackage =
       (await permissions.findOneBy({ name: Permissions.EDIT_PACKAGE })) ??
       (await permissions.save({ name: Permissions.EDIT_PACKAGE }));
-    await userRepo.save({ ...other.user, permissions: [editPackage] });
-    await container.resolve(UserCacheStore).delete(other.user.id);
+    const editor = await userRepo.save({ ...other.user, permissions: [editPackage] });
 
     const confirmed = await http.get(path).set("Cookie", other.cookie).expect(200);
     expect(confirmed.body.status).toBe("ready");
     expect(head).toHaveBeenCalledTimes(1);
+
+    // A delayed cache refill can still contain the old grant after revocation.
+    await userRepo.save({ ...editor, permissions: [] });
+    jest.spyOn(container.resolve(UserCacheStore), "get").mockResolvedValue(editor);
+    await http.get(path).set("Cookie", other.cookie).expect(403);
   });
 
   it("shares upload check slots and cooldowns between independent gates", async () => {
@@ -371,12 +390,143 @@ describe("Package upload state", () => {
       unchecked: [files[4]]
     });
     expect(new Set(result.body.missing)).toEqual(new Set(files.slice(3)));
-    const persisted = new Map(sizes).set(alias, 0);
     expect(save).toHaveBeenCalledTimes(1);
-    expect(save).toHaveBeenCalledWith(persisted);
+    expect(save).toHaveBeenCalledWith(sizes);
     expect(await container.resolve(StorageRepository).getSizes([...files, alias], true)).toEqual(
-      persisted
+      sizes
     );
+  });
+
+  it("counts every occurrence at the package and question count boundaries", () => {
+    const content = packageWith(new User(), [md5(1)]);
+    const theme = content.rounds[0].themes[0];
+    const template = theme.questions[0];
+    // One round, one theme, 1,000 questions and 998 references to the same file.
+    content.rounds = [content.rounds[0]];
+    content.rounds[0].themes = [theme];
+    theme.questions = Array.from({ length: 1000 }, (_, order) => ({
+      ...template,
+      order,
+      questionFiles: order < 998 ? template.questionFiles : []
+    }));
+    expect(() => validatePackageUploadLimits(content)).not.toThrow();
+    content.tags = [{ tag: "extra" }];
+    expect(() => validatePackageUploadLimits(content)).toThrow(
+      expect.objectContaining({
+        code: 413,
+        textArgs: { items: "entries", actual: 2001, max: 2000 }
+      })
+    );
+    content.tags = [];
+    theme.questions.push({ ...template, order: 1000, questionFiles: [] });
+    expect(() => validatePackageUploadLimits(content)).toThrow(
+      expect.objectContaining({
+        code: 413,
+        textArgs: { items: "questions", actual: 1001, max: 1000 }
+      })
+    );
+  });
+
+  it("rejects repeated media and excessive tags before persisting a create or replacement", async () => {
+    const { user, cookie } = await testUtils.createAndLoginUser(`package_limits_${Date.now()}`);
+    const created = await http
+      .post("/v1/packages")
+      .set("Cookie", cookie)
+      .send({ content: packageWith(user, []) });
+    expect(created.status).toBe(200);
+    const save = jest
+      .spyOn(container.resolve(PackageRepository), "create")
+      .mockRejectedValue(new Error("unexpected save"));
+    const content = packageWith(user, [md5(1)]);
+    const theme = content.rounds[0].themes[0];
+    const template = theme.questions[0];
+    const files = Array.from({ length: 5 }, (_, order) => ({
+      ...template.questionFiles![0],
+      order
+    }));
+    const choice = theme.questions.find((question) => question.answers?.length)!;
+    const answers = Array.from({ length: 190 }, (_, order) => ({ order, text: "A", file: null }));
+    theme.questions = Array.from({ length: 10 }, (_, order) => ({
+      ...choice,
+      answers,
+      order,
+      questionFiles: files,
+      answerFiles: files
+    }));
+    const tagged = packageWith(user, []);
+    tagged.tags = Array.from({ length: 101 }, (_, n) => ({ tag: `tag${n}` }));
+    for (const invalid of [content, tagged]) {
+      expect(Buffer.byteLength(JSON.stringify({ content: invalid }))).toBeLessThan(100 * 1024);
+      for (const request of [
+        http.post("/v1/packages"),
+        http.put(`/v1/packages/${created.body.id}`)
+      ]) {
+        const response = await request.set("Cookie", cookie).send({ content: invalid });
+        expect(response.status).toBe(413);
+      }
+    }
+    expect(save).not.toHaveBeenCalled();
+    expect(await fileRepo.count()).toBe(0);
+    expect(await packageRepo.count()).toBe(1);
+  });
+
+  it("loads package siblings independently and verifies media without the full graph", async () => {
+    const { user, cookie } = await testUtils.createAndLoginUser(`package_reads_${Date.now()}`);
+    const content = packageWith(user, [md5(1)]);
+    const theme = content.rounds[0].themes[0];
+    const question = theme.questions[0];
+    const item = question.questionFiles![0];
+    const media = Array.from({ length: 300 }, (_, order) => ({
+      ...item,
+      order,
+      waitForFinish: order % 10 === 9
+    }));
+    question.questionFiles = media;
+    question.answerFiles = media.map((file) => ({
+      ...file,
+      file: { md5: md5(1), type: PackageFileType.AUDIO }
+    }));
+    theme.questions = [question];
+    content.tags = Array.from({ length: 100 }, (_, n) => ({ tag: `tag${n}` }));
+    const collections = [
+      "packages_tags",
+      "package_question_file",
+      "package_answer_file",
+      "package_question_choice_answer"
+    ];
+    // Fail before executing a regressed join against the boundary fixture.
+    const queries = jest.spyOn(dataSource.logger, "logQuery").mockImplementation((sql) => {
+      if (!sql.startsWith("SELECT")) return;
+      const joined = collections.filter((table) => sql.includes(`JOIN "${table}"`));
+      expect(joined.length).toBeLessThanOrEqual(1);
+    });
+    const read = jest.spyOn(container.resolve(PackageRepository), "get");
+    const created = await http.post("/v1/packages").set("Cookie", cookie).send({ content });
+    expect(created.status).toBe(200);
+    const id = created.body.id;
+    stored.add(md5(1));
+    const state = await http.get(`/v1/packages/${id}/upload`).set("Cookie", cookie);
+    expect(state.body).toMatchObject({ status: "ready", totalFiles: 1 });
+    expect(await container.resolve(PackageRepository).getPackageMedia(id)).toEqual([
+      { md5: md5(1), type: "image" },
+      { md5: md5(1), type: "audio" }
+    ]);
+    expect(read.mock.calls.some(([, , relations]) => relations.includes("rounds"))).toBe(false);
+
+    const detail = await http.get(`/v1/packages/${id}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.tags).toHaveLength(content.tags.length);
+    const reloaded = detail.body.rounds[0].themes[0].questions[0];
+    expect(reloaded.questionFiles).toHaveLength(question.questionFiles!.length);
+    expect(reloaded.answerFiles).toHaveLength(question.answerFiles!.length);
+    const deleted = await container.resolve(PackageRepository).deletePackageData(id);
+    expect(deleted.filenames).toEqual([md5(1)]);
+
+    const selects = queries.mock.calls
+      .map(([sql]) => sql)
+      .filter((sql) => sql.startsWith("SELECT"));
+    for (const table of collections)
+      expect(selects.some((sql) => sql.includes(`"${table}"`))).toBe(true);
   });
 
   it("limits distinct media names on both create and replacement", async () => {
@@ -405,7 +555,7 @@ describe("Package upload state", () => {
     content.logo = { file: { ...file.file, md5: mediaName(1) } };
     await expect(
       container.resolve(StorageQuotaService).assertPackageFits(user, content, undefined)
-    ).resolves.toEqual(new Map());
+    ).resolves.toMatchObject({ sizes: new Map() });
     content.logo.file.md5 = mediaName(1_001);
     const { author: _author, createdAt: _createdAt, ...packageInput } = content;
     const body = JSON.stringify({ content: packageInput });
@@ -497,6 +647,7 @@ describe("Package upload state", () => {
       container.resolve<ILogger>(DI_TOKENS.Logger),
       container.resolve(PackageUploadService),
       container.resolve(RedisService),
+      container.resolve(StorageCleanupService),
       "0 */5 * * * *"
     );
     await job.execute();
@@ -519,6 +670,7 @@ describe("Package upload state", () => {
       container.resolve<ILogger>(DI_TOKENS.Logger),
       uploads,
       container.resolve(RedisService),
+      container.resolve(StorageCleanupService),
       "0 */5 * * * *"
     );
     await job.execute();
@@ -571,7 +723,7 @@ describe("Package upload state", () => {
       return { size: 100 };
     });
 
-    const staleCheck = await http
+    const staleCheck = await nestedRequestClient()
       .get(`/v1/packages/${created.body.id}/upload`)
       .set("Cookie", cookie);
     // A failed assertion in a HEAD mock would be caught as a storage outage.
@@ -668,7 +820,7 @@ describe("Package upload state", () => {
       expect(replaced.status).toBe(200);
       expect(replaced.body.uploadStatus).toBe("uploading");
     });
-    const game = await createGame(cookie, created.body.id);
+    const game = await createGame(cookie, created.body.id, nestedRequestClient());
     expect(game.status).toBe(409);
   });
 });

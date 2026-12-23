@@ -15,6 +15,7 @@ import {
   gameKey,
   lockKey,
   packageKey,
+  queueBytesKey,
   queueKey,
   timerKey,
   questionTransitionTimerKey
@@ -420,7 +421,7 @@ export class GamePipelineService {
     const tKey = timerKey(gameId);
     const qKey = queueKey(gameId);
 
-    pipeline.del(gKey, pKey, wKey, tKey, qKey, questionTransitionTimerKey(gameId));
+    pipeline.del(gKey, pKey, wKey, tKey, qKey, queueBytesKey(qKey), questionTransitionTimerKey(gameId));
   }
 
   // ════════════════════════════════════════════════════════════════════════

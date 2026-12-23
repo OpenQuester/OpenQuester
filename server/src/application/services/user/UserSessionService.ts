@@ -21,7 +21,7 @@ export class UserSessionService {
   }
 
   /**
-   * Resolve a session user and fail when the session does not reference an existing user.
+   * Enforce account status even for narrow projections used by game creation and join.
    */
   public async getUserBySession(
     sessionUserId: number | undefined,
@@ -32,21 +32,36 @@ export class UserSessionService {
     }
 
     const id = ValueUtils.validateId(sessionUserId);
-    const user = await this.userRepository.get(asUserId(id), selectOptions);
+    const user = await this.userRepository.get(asUserId(id), {
+      ...selectOptions,
+      select: [...new Set<keyof User>([...selectOptions.select, "is_deleted", "is_banned"])]
+    });
     if (!user) {
       throw new ClientError(ClientResponse.USER_NOT_FOUND, HttpStatus.NOT_FOUND);
+    }
+
+    if (user.is_deleted || user.is_banned) {
+      throw new ClientError(ClientResponse.ACCESS_DENIED, HttpStatus.UNAUTHORIZED);
     }
 
     return user;
   }
 
-  /**
-   * Resolve an active, non-banned session user with the default user projection.
-   */
+  public async requireCurrentSession(id: number, version: number): Promise<void> {
+    const account = await this.getUserBySession(id, {
+      select: ["id", "session_version"],
+      relations: []
+    });
+    if (account.session_version !== version) {
+      throw new ClientError(ClientResponse.ACCESS_DENIED, HttpStatus.UNAUTHORIZED);
+    }
+  }
+
+  /** Resolve an active, non-banned session user with the default user projection. */
   public async getValidatedSessionUser(input: {
     sessionUserId: number | undefined;
   }): Promise<User> {
-    const user = await this.getUserBySession(input.sessionUserId, {
+    return this.getUserBySession(input.sessionUserId, {
       select: USER_SELECT_FIELDS,
       relations: USER_RELATIONS,
       relationSelects: {
@@ -54,12 +69,6 @@ export class UserSessionService {
         permissions: ["id", "name"]
       }
     });
-
-    if (user.is_deleted || user.is_banned) {
-      throw new ClientError(ClientResponse.ACCESS_DENIED, HttpStatus.UNAUTHORIZED);
-    }
-
-    return user;
   }
 
   /**

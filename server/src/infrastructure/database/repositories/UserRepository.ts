@@ -1,5 +1,5 @@
 import { inject, singleton } from "tsyringe";
-import { FindOptionsWhere, In, type Repository } from "typeorm";
+import { FindOptionsWhere, In, IsNull, type Repository } from "typeorm";
 
 import { DI_TOKENS } from "shared/di/tokens";
 import { ClientResponse } from "domain/enums/ClientResponse";
@@ -10,7 +10,9 @@ import { UsersStats } from "domain/types/admin/AdminTypes";
 import { userId } from "domain/types/ids";
 import { PaginationOrder } from "domain/types/pagination/PaginationOpts";
 import { UserPaginationOpts } from "domain/types/pagination/user/UserPaginationOpts";
+import { type ShortUserInfo } from "domain/types/user/ShortUserInfo";
 import { SelectOptions } from "domain/types/SelectOptions";
+import { FileUsage } from "infrastructure/database/models/FileUsage";
 import { Permission } from "infrastructure/database/models/Permission";
 import { User } from "infrastructure/database/models/User";
 import { QueryBuilder } from "infrastructure/database/QueryBuilder";
@@ -52,30 +54,27 @@ export class UserRepository {
     //
   }
 
-  public async get(
+  /**
+   * Always read committed account state. A query started before a permission
+   * or moderation change can refill Redis even after a post-commit invalidation.
+   */
+  public get(
     id: userId,
     selectOptions: SelectOptions<User>,
     opts?: { searchDeleted: boolean }
   ): Promise<User | null> {
-    // Try cache first
+    return this.findOne({ id, is_deleted: opts?.searchDeleted ?? false }, selectOptions);
+  }
+
+  /** Only the public identity shown on a game card may come from the user cache. */
+  public async getCreatorForGameList(id: userId): Promise<ShortUserInfo | null> {
+    const selectOptions: SelectOptions<User> = { select: ["id", "username"], relations: [] };
     const cached = await this.cache.get(id, selectOptions);
     if (cached) {
-      this.logger.trace(`User ${id} cache hit`, {
-        prefix: LogPrefix.USER
-      });
-      const user = new User();
-      user.import(cached);
-
-      return user;
+      return cached;
     }
 
-    const qb = await QueryBuilder.buildFindQuery<User>(
-      this.repository,
-      { id, is_deleted: opts ? opts.searchDeleted : false },
-      selectOptions
-    );
-
-    const user = await qb.getOne();
+    const user = await this.get(id, selectOptions);
     if (user) {
       await this.cache.set(user, selectOptions);
     }
@@ -83,13 +82,8 @@ export class UserRepository {
     return user;
   }
 
-  /**
-   * Reads global mute state directly from DB, intentionally bypassing user cache.
-   *
-   * Moderation checks must not trust cached negative state because admin mutes
-   * can happen after the user was cached.
-   */
-  public async getMutedUntilUncached(id: userId): Promise<Date | null> {
+  /** Read just the current mute deadline for moderation checks. */
+  public async getMutedUntil(id: userId): Promise<Date | null> {
     const row = await this.repository
       .createQueryBuilder("user")
       .select("user.muted_until", "mutedUntil")
@@ -352,7 +346,7 @@ export class UserRepository {
     });
 
     // Save new user
-    user = await this.save(user);
+    user = await this.repository.save(user);
     if (data.avatar) {
       await this.fileUsageRepository.writeUsage(data.avatar, user);
     }
@@ -425,14 +419,21 @@ export class UserRepository {
   }
 
   public async delete(user: User) {
-    user.is_deleted = true;
-    const updateResult = await this.update(user);
+    const updateResult = await this.revokeSessions(user.id, "is_deleted");
 
     this.logger.audit(`User '${user.id} | ${user.email}' is deleted`, {
       prefix: LogPrefix.USER
     });
 
     return updateResult;
+  }
+
+  private async revokeSessions(id: userId, flag: "is_banned" | "is_deleted") {
+    await this.cache.delete(id);
+    return this.repository.update(id, {
+      [flag]: true,
+      session_version: () => '"session_version" + 1'
+    });
   }
 
   public async ban(userId: userId) {
@@ -445,8 +446,7 @@ export class UserRepository {
       throw new ClientError(ClientResponse.USER_NOT_FOUND, 404);
     }
 
-    user.is_banned = true;
-    await this.update(user);
+    await this.revokeSessions(user.id, "is_banned");
 
     this.logger.audit(`User '${user.id} | ${user.email}' is banned`, {
       prefix: LogPrefix.USER
@@ -467,8 +467,8 @@ export class UserRepository {
       return;
     }
 
-    user.is_banned = false;
-    await this.update(user);
+    await this.cache.delete(user.id);
+    await this.repository.update(user.id, { is_banned: false });
 
     this.logger.audit(`User '${user.id} | ${user.email}' is unbanned`, {
       prefix: LogPrefix.USER
@@ -485,8 +485,8 @@ export class UserRepository {
       throw new ClientError(ClientResponse.USER_NOT_FOUND, 404);
     }
 
-    user.muted_until = mutedUntil;
-    await this.update(user);
+    await this.cache.delete(user.id);
+    await this.repository.update(user.id, { muted_until: mutedUntil });
 
     this.logger.audit(
       `User '${user.id} | ${user.email}' is muted until ${mutedUntil.toISOString()}`,
@@ -510,8 +510,8 @@ export class UserRepository {
       return;
     }
 
-    user.muted_until = null;
-    await this.update(user);
+    await this.cache.delete(user.id);
+    await this.repository.update(user.id, { muted_until: null });
 
     this.logger.audit(`User '${user.id} | ${user.email}' is unmuted`, {
       prefix: LogPrefix.USER
@@ -534,9 +534,6 @@ export class UserRepository {
         email: user.email,
         birthday: user.birthday ?? null,
         avatar: user.avatar ?? null,
-        is_deleted: user.is_deleted,
-        is_banned: user.is_banned,
-        muted_until: user.muted_until ?? null,
         updated_at: user.updated_at
       }
     );
@@ -546,6 +543,33 @@ export class UserRepository {
     });
 
     return updateResult;
+  }
+
+  /** A stale removal request must never detach a replacement or another user's usage. */
+  public async clearAvatar(id: userId, fileId: number): Promise<boolean> {
+    const detached = await this.repository.manager.transaction(async (manager) => {
+      const result = await manager.update(
+        User,
+        { id, avatar: { id: fileId } },
+        {
+          avatar: null,
+          updated_at: new Date()
+        }
+      );
+      if (!result.affected) {
+        return false;
+      }
+      await manager.delete(FileUsage, {
+        file: { id: fileId },
+        user: { id },
+        package: IsNull()
+      });
+      return true;
+    });
+    if (detached) {
+      await this.cache.delete(id);
+    }
+    return detached;
   }
 
   public async restore(userId: userId) {
@@ -566,8 +590,8 @@ export class UserRepository {
       return;
     }
 
-    user.is_deleted = false;
-    await this.update(user);
+    await this.cache.delete(user.id);
+    await this.repository.update(user.id, { is_deleted: false });
 
     this.logger.audit(`User '${user.id} | ${user.email}' is restored`, {
       prefix: LogPrefix.USER
@@ -587,12 +611,10 @@ export class UserRepository {
   }
 
   /**
-   * Save updated user entity via repository, sets updated_at to current date and clears cache
+   * A permissions edit must not write back an older moderation snapshot.
    */
-  public async save(user: User): Promise<User> {
-    user.updated_at = new Date();
+  public async savePermissions(user: User): Promise<void> {
     await this.cache.delete(user.id);
-
-    return this.repository.save(user);
+    await this.repository.save({ id: user.id, permissions: user.permissions, updated_at: new Date() });
   }
 }

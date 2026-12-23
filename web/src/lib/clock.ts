@@ -5,6 +5,12 @@
  */
 let offsetMs = 0;
 let samples = 0;
+let gameClock: { serverTimeMs: number; receivedAt: number } | undefined;
+
+export function syncGameClock(serverTimeMs: number): void {
+  // Start at receipt. Adding an estimated network delay risks opening the buzzer early.
+  gameClock = { serverTimeMs, receivedAt: performance.now() };
+}
 
 export function recordServerDate(
   dateHeader: string | null,
@@ -24,5 +30,6 @@ export function recordServerDate(
 }
 
 export function serverNow(): number {
+  if (gameClock) return gameClock.serverTimeMs + (performance.now() - gameClock.receivedAt);
   return Date.now() + offsetMs;
 }

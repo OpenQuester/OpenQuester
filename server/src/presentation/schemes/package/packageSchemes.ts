@@ -1,9 +1,15 @@
 import { questionScriptScheme } from "presentation/schemes/package/questionScriptScheme";
+import { MEDIA_FILENAME } from "domain/utils/mediaDigest";
+import { mediaFilename } from "presentation/schemes/file/fileSchemes";
 import { validateQuestionScript } from "domain/logic/question/validateQuestionScript";
 import Joi from "joi";
 import { answerFormat } from "domain/logic/question/answerFormat";
 
-import { CONTENT_ITEM_MAX_TIME, MAX_QUESTION_PRICE_UPLOAD } from "domain/constants/game";
+import {
+  CONTENT_ITEM_MAX_TIME,
+  MAX_CONTENT_FILES,
+  MAX_QUESTION_PRICE_UPLOAD
+} from "domain/constants/game";
 import { LIMIT_MAX, LIMIT_MIN, OFFSET_MIN } from "domain/constants/pagination";
 import { AgeRestriction } from "domain/enums/game/AgeRestriction";
 import { AnswerType } from "domain/enums/package/AnswerType";
@@ -29,7 +35,7 @@ const textList = () => Joi.array().items(Joi.string().max(500).allow("")).max(20
 
 // File schema for basic file properties
 const fileSchema = Joi.object({
-  md5: Joi.string().required(),
+  md5: mediaFilename.required(),
   type: Joi.string()
     .valid(...Object.values(PackageFileType))
     .required()
@@ -140,8 +146,8 @@ const baseQuestionSchema = Joi.object<PackageQuestionInput>({
   answerDelay: Joi.number().allow(null).default(5000),
   showAnswerDuration: Joi.number().required(),
   questionComment: Joi.string().allow(null, ""),
-  questionFiles: Joi.array().items(packageFileSchema).allow(null),
-  answerFiles: Joi.array().items(packageFileSchema).allow(null)
+  questionFiles: Joi.array().items(packageFileSchema).max(MAX_CONTENT_FILES).allow(null),
+  answerFiles: Joi.array().items(packageFileSchema).max(MAX_CONTENT_FILES).allow(null)
 });
 
 const secretPriceRuleSchema = Joi.alternatives()
@@ -494,7 +500,7 @@ export const uploadPackageScheme = () =>
     sourceHash: Joi.string().hex().max(64).allow(null).optional(),
     // Bytes per media file (MD5 → size), checked against the storage limits.
     fileSizes: Joi.object()
-      .pattern(/^[a-fA-F0-9]{32}(\.[A-Za-z0-9]+)?$/, Joi.number().integer().min(0).required())
+      .pattern(MEDIA_FILENAME, Joi.number().integer().min(0).required())
       .optional(),
     content: Joi.object({
       title: Joi.string().required(),

@@ -66,6 +66,7 @@ export class SocketUserDataRepository {
 
       return {
         id: asUserId(parseInt(data.id, 10)),
+        sessionVersion: Number(data.sessionVersion ?? 0),
         gameId: data.gameId === "null" || !data.gameId ? null : data.gameId,
         mutedUntil: this.parseMutedUntil(data.mutedUntil)
       };
@@ -122,6 +123,7 @@ export class SocketUserDataRepository {
 
       resultMap.set(socketId, {
         id: asUserId(parseInt(record.id, 10)),
+        sessionVersion: Number(record.sessionVersion ?? 0),
         gameId: record.gameId === "null" || !record.gameId ? null : record.gameId,
         mutedUntil: this.parseMutedUntil(record.mutedUntil)
       });
@@ -131,35 +133,33 @@ export class SocketUserDataRepository {
   }
 
   /**
-   * Create socket session and reverse lookup atomically (MULTI/EXEC).
+   * Only bind when neither key was claimed by a concurrent authentication.
    */
   public async set(
     socketId: string,
-    data: { userId: number; language: string; mutedUntil?: string | Date | null }
-  ): Promise<void> {
-    const sessionKey = this.getSessionKey(socketId);
-    const userKey = this.getUserKey(data.userId);
-
-    const multi = this.redisRepository.multi();
-    multi.hset(sessionKey, {
-      id: data.userId.toString(),
-      gameId: "null",
-      mutedUntil: this.serializeMutedUntil(data.mutedUntil)
-    });
-    multi.expire(sessionKey, SOCKET_GAME_AUTH_TTL);
-    multi.set(userKey, socketId, "EX", SOCKET_GAME_AUTH_TTL);
-
-    const results = await multi.exec();
-
-    if (!results) {
-      throw new Error("Failed to create socket session: transaction returned null");
+    data: {
+      userId: number;
+      sessionVersion?: number;
+      language: string;
+      mutedUntil?: string | Date | null;
     }
-
-    for (const [err] of results) {
-      if (err) {
-        throw err;
-      }
-    }
+  ): Promise<boolean> {
+    const bound = await this.redisRepository.eval(
+      `if redis.call('EXISTS', KEYS[1], KEYS[2]) > 0 then return 0 end
+       redis.call('HSET', KEYS[1], 'id', ARGV[1], 'sessionVersion', ARGV[2], 'gameId', 'null', 'mutedUntil', ARGV[3])
+       redis.call('EXPIRE', KEYS[1], ARGV[5])
+       redis.call('SET', KEYS[2], ARGV[4], 'EX', ARGV[5])
+       return 1`,
+      2,
+      this.getSessionKey(socketId),
+      this.getUserKey(data.userId),
+      data.userId,
+      data.sessionVersion ?? 0,
+      this.serializeMutedUntil(data.mutedUntil),
+      socketId,
+      SOCKET_GAME_AUTH_TTL
+    );
+    return bound === 1;
   }
 
   /**
@@ -181,39 +181,71 @@ export class SocketUserDataRepository {
       return;
     }
 
-    await this.redisRepository.hset(this.getSessionKey(socketId), updateData, SOCKET_GAME_AUTH_TTL);
+    // Room changes and late disconnects can outlive the authenticated binding.
+    await this.redisRepository.eval(
+      `local id = redis.call('HGET', KEYS[1], 'id')
+       if not id or (ARGV[1] ~= '' and id ~= ARGV[1]) then return 0 end
+       local reverse = ARGV[2] .. id
+       if redis.call('GET', reverse) ~= ARGV[3] then return 0 end
+       redis.call('HSET', KEYS[1], unpack(ARGV, 5))
+       redis.call('EXPIRE', KEYS[1], ARGV[4])
+       return redis.call('EXPIRE', reverse, ARGV[4])`,
+      1,
+      this.getSessionKey(socketId),
+      data.id ?? "",
+      `${SOCKET_USER_PREFIX}:`,
+      socketId,
+      SOCKET_GAME_AUTH_TTL,
+      ...Object.entries(updateData).flat()
+    );
+  }
+
+  /** A delayed kick must not detach the account from a different game. */
+  public async clearGameForUser(userId: number, gameId: string): Promise<string | null> {
+    const socketId = await this.redisRepository.eval(
+      `local socket = redis.call('GET', KEYS[1])
+       if not socket then return 0 end
+       local session = ARGV[3] .. socket
+       if redis.call('HGET', session, 'id') ~= ARGV[1] or
+          redis.call('HGET', session, 'gameId') ~= ARGV[2] then return 0 end
+       redis.call('HSET', session, 'gameId', 'null')
+       return socket`,
+      1,
+      this.getUserKey(userId),
+      userId,
+      gameId,
+      `${SOCKET_SESSION_PREFIX}:`
+    );
+    return typeof socketId === "string" ? socketId : null;
   }
 
   /**
    * Remove socket session and reverse lookup atomically.
    */
-  public async remove(socketId: string) {
-    const sessionKey = this.getSessionKey(socketId);
-    const userId = await this.redisRepository.hget(sessionKey, "id");
-
-    if (!userId) {
-      return 0;
+  public async revoke(
+    userId: number,
+    expectedSocketId?: string
+  ): Promise<{ socketId: string; gameId: string | null } | null> {
+    const result = (await this.redisRepository.eval(
+      `local socket = redis.call('GET', KEYS[1])
+       if not socket or (ARGV[2] ~= '' and socket ~= ARGV[2]) then return nil end
+       local key = ARGV[3] .. socket
+       redis.call('DEL', KEYS[1])
+       if redis.call('HGET', key, 'id') ~= ARGV[1] then return nil end
+       local game = redis.call('HGET', key, 'gameId') or 'null'
+       redis.call('DEL', key)
+       return {socket, game}`,
+      1,
+      this.getUserKey(userId),
+      userId,
+      expectedSocketId ?? "",
+      `${SOCKET_SESSION_PREFIX}:`
+    )) as [string, string] | null;
+    if (!result) {
+      return null;
     }
-
-    const userKey = this.getUserKey(parseInt(userId, 10));
-    const multi = this.redisRepository.multi();
-    multi.del(sessionKey);
-    multi.del(userKey);
-
-    const results = await multi.exec();
-
-    if (!results) {
-      return 0;
-    }
-
-    let deleted = 0;
-    for (const [err, result] of results) {
-      if (!err && ValueUtils.isNumber(result)) {
-        deleted += result;
-      }
-    }
-
-    return deleted;
+    const [socketId, gameId] = result;
+    return { socketId, gameId: gameId === "null" ? null : gameId };
   }
 
   /**

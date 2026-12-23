@@ -29,6 +29,7 @@ async function publishPackage(page: Page, title: string): Promise<number> {
   });
   const res = await page.request.post("/v1/packages", {
     data: {
+      fileSizes: { [md5]: png.length },
       content: {
         title,
         language: "en",
@@ -58,16 +59,18 @@ async function publishPackage(page: Page, title: string): Promise<number> {
   });
   expect(res.ok(), await res.text()).toBeTruthy();
   const { id, uploadLinks } = await res.json();
-  const put = await page.request.put(uploadLinks[md5], {
-    headers: {
-      "content-md5": createHash("md5").update(png).digest("base64"),
-      "if-none-match": "*",
-      "content-type": "image/png",
-    },
-    data: png,
-  });
-  // 412: another test already stored these exact bytes.
-  expect([200, 201, 204, 412], "picture stored").toContain(put.status());
+  if (uploadLinks[md5]) {
+    const put = await page.request.put(uploadLinks[md5], {
+      headers: {
+        "content-md5": createHash("md5").update(png).digest("base64"),
+        "if-none-match": "*",
+        "content-type": "image/png",
+      },
+      data: png,
+    });
+    // 412: another test already stored these exact bytes.
+    expect([200, 201, 204, 412], "picture stored").toContain(put.status());
+  }
   await confirmSeedUpload(async () => {
     const check = await page.request.get(`/v1/packages/${id}/upload`);
     return { status: check.status(), body: await check.text() };

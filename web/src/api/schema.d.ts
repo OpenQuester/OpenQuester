@@ -17,7 +17,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    filename: string;
+                    filename: components["schemas"]["MediaFilename"];
                 };
                 cookie?: never;
             };
@@ -44,19 +44,29 @@ export interface paths {
             };
         };
         put?: never;
-        /** Get link to upload file on server */
+        /**
+         * Reserve a standalone image upload
+         * @description Requires a session, including for guests. The signed PUT requires the exact declared Content-Length, Content-MD5 and If-None-Match: *. A successful PUT does not update the avatar.
+         */
         post: {
             parameters: {
                 query?: never;
                 header?: never;
                 path: {
-                    filename: string;
+                    filename: components["schemas"]["MediaFilename"];
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description Exact number of encoded bytes to upload */
+                        size: number;
+                    };
+                };
+            };
             responses: {
-                /** @description Get link that allows you to put the file */
+                /** @description A link bound to the admitted digest and byte length */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -65,7 +75,7 @@ export interface paths {
                         "application/json": components["schemas"]["FileUploadLinkResponse"];
                     };
                 };
-                /** @description Bad filename */
+                /** @description Invalid digest or missing or invalid byte length */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -85,36 +95,91 @@ export interface paths {
                         };
                     };
                 };
+                /** @description The image or account quota would be exceeded */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
+                    };
+                };
+                /** @description Too many unexpired uploads */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
+                    };
+                };
+                /** @description The storage bucket would exceed its admission limit */
+                507: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
+                    };
+                };
             };
         };
-        /** Delete file from bucket */
+        /**
+         * Remove an avatar
+         * @description Detaches the signed-in user's avatar if it matches the filename. A moderator with delete_file can remove another user's avatar only when the owner is unambiguous. Shared files and active game snapshots retain the object.
+         */
         delete: {
             parameters: {
                 query?: never;
                 header?: never;
                 path: {
-                    filename: string;
+                    filename: components["schemas"]["MediaFilename"];
                 };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description Delete request send successfully */
+                /** @description Avatar removed or no matching file in use */
                 204: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": components["schemas"]["DeleteRequestResponse"];
-                    };
+                    content?: never;
                 };
-                /** @description Bad filename */
+                /** @description Invalid filename or a file used only by packages */
                 400: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["BadFilenameResponse"];
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
+                    };
+                };
+                /** @description A session is required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
+                    };
+                };
+                /** @description The account cannot remove this avatar */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
+                    };
+                };
+                /** @description The session account no longer exists */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
                     };
                 };
             };
@@ -140,7 +205,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    filename: string;
+                    filename: components["schemas"]["MediaFilename"];
                 };
                 cookie?: never;
             };
@@ -263,7 +328,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Get upload links for every file in `content.json` */
+        /** Save a package and reserve uploads for sized media */
         post: {
             parameters: {
                 query?: never;
@@ -296,7 +361,7 @@ export interface paths {
                         "application/json": components["schemas"]["PackageCorruptedResponse"];
                     };
                 };
-                /** @description The package references more than 1,000 distinct media files, or a file, package or uploader storage limit was exceeded. The message identifies the limit. */
+                /** @description The package exceeds a structural limit, references more than 1,000 distinct media files, or exceeds a file, package or uploader storage limit. The message identifies the limit. */
                 413: {
                     headers: {
                         [name: string]: unknown;
@@ -305,6 +370,15 @@ export interface paths {
                         "application/json": {
                             error?: string;
                         };
+                    };
+                };
+                /** @description Too many outstanding upload reservations */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
                     };
                 };
                 /** @description The storage bucket is full; uploads are paused */
@@ -368,7 +442,7 @@ export interface paths {
                 };
             };
         };
-        /** Replace a package's content (author or edit_package permission); returns upload links for its files */
+        /** Replace package content and reserve uploads for sized media */
         put: {
             parameters: {
                 query?: never;
@@ -417,7 +491,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description The package references more than 1,000 distinct media files, or a file, package or uploader storage limit was exceeded. The message identifies the limit. */
+                /** @description The package exceeds a structural limit, references more than 1,000 distinct media files, or exceeds a file, package or uploader storage limit. The message identifies the limit. */
                 413: {
                     headers: {
                         [name: string]: unknown;
@@ -426,6 +500,15 @@ export interface paths {
                         "application/json": {
                             error?: string;
                         };
+                    };
+                };
+                /** @description Too many outstanding upload reservations */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
                     };
                 };
                 /** @description The storage bucket is full; uploads are paused */
@@ -509,7 +592,7 @@ export interface paths {
         };
         /**
          * Upload state of a package's media
-         * @description For the package author or a user with edit_package. Checks unconfirmed media within the shared verification limits and returns fresh upload links for unconfirmed files. Marks the package ready once every file is confirmed and measured storage quotas pass.
+         * @description For the package author or a user with edit_package. Checks unconfirmed media within the shared verification limits and renews links only for pending files with a positive declared size. Marks the package ready once every file is confirmed and measured storage quotas pass.
          */
         get: {
             parameters: {
@@ -571,7 +654,7 @@ export interface paths {
                         "application/json": components["schemas"]["GeneralErrorResponse"];
                     };
                 };
-                /** @description An upload check is active or cooling down for this package, or its content changed during the check. */
+                /** @description An upload check is active or cooling down, the content changed, or the account has too many outstanding uploads. Only transient check failures include Retry-After. */
                 429: {
                     headers: {
                         "Retry-After"?: number;
@@ -898,7 +981,10 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        /** Update current user */
+        /**
+         * Update current user
+         * @description Selecting an avatar requires a nonempty object in storage. A rejected selection leaves the previous avatar and profile unchanged.
+         */
         patch: {
             parameters: {
                 query?: never;
@@ -921,6 +1007,15 @@ export interface paths {
                         "application/json": components["schemas"]["ResponseUser"];
                     };
                 };
+                /** @description Invalid user data or missing or empty avatar */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
+                    };
+                };
                 /** @description Invalid session */
                 401: {
                     headers: {
@@ -937,6 +1032,24 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["UserNotFoundResponse"];
+                    };
+                };
+                /** @description Avatar exceeds the image or account limit */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
+                    };
+                };
+                /** @description Avatar verification is temporarily unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
                     };
                 };
             };
@@ -1197,7 +1310,7 @@ export interface paths {
         put?: never;
         /**
          * Authorize socket.io connection
-         * @description Associates the authenticated HTTP session with a Socket.IO socket id. Call this after the Socket.IO connection is established and before emitting game events on the /games namespace.
+         * @description Bind the authenticated HTTP session to a live /games socket using its single-use auth-challenge acknowledgement. Wait for success before sending game events. Repeat after reconnecting.
          */
         post: {
             parameters: {
@@ -1212,12 +1325,20 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description User logged in successfully */
+                /** @description Socket authorized */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            /**
+                             * Format: int64
+                             * @description Server epoch milliseconds at response time for game timer synchronization.
+                             */
+                            serverTimeMs: number;
+                        };
+                    };
                 };
                 /** @description Socket authentication error */
                 400: {
@@ -3273,7 +3394,7 @@ export interface components {
         PermissionName: "get_all_users" | "get_another_user" | "change_another_user" | "delete_another_user" | "delete_file" | "delete_package" | "edit_package" | "manage_permissions" | "admin_panel_access" | "view_system_health" | "view_users_info" | "ban_users" | "mute_player" | "view_system_logs" | "manage_games" | "manage_storage";
         PackageCreationInput: {
             content: components["schemas"]["PackageCreateInputData"];
-            /** @description Bytes of each media file, keyed by MD5. Checked against the uploader's storage limits before any upload link is issued; files already stored use their recorded size. */
+            /** @description Exact lengths keyed by MD5. Only positive lengths can receive a signed PUT. Missing or zero sizes can reference existing objects but cannot authorize a new upload. */
             fileSizes?: {
                 [key: string]: number;
             };
@@ -3399,8 +3520,7 @@ export interface components {
              * @example 2024-01-01
              */
             birthday?: string | null;
-            /** @example filename_of_file_in_bucket */
-            avatar?: string | null;
+            avatar?: components["schemas"]["MediaFilename"] | null;
         };
         UserPermissionsUpdate: {
             /**
@@ -3807,7 +3927,7 @@ export interface components {
             id: number;
             /**
              * @example {
-             *       "uniqueIdentifier": "https://example.com/upload/file.jpg"
+             *       "d41d8cd98f00b204e9800998ecf8427e": "https://example.com/upload/file.jpg"
              *     }
              */
             uploadLinks: {
@@ -3827,10 +3947,6 @@ export interface components {
         FileUploadLinkResponse: {
             /** @example http://localhost:9000/file-upload-link */
             url: string;
-        };
-        DeleteRequestResponse: {
-            /** @example Delete request sent */
-            message: string;
         };
         PackageCorruptedResponse: {
             /** @example Package is corrupted! */
@@ -3962,7 +4078,7 @@ export interface components {
          *       "text": "Option 3 with image",
          *       "file": {
          *         "id": 227,
-         *         "md5": "f99d8c12300b204as800998ecf90777",
+         *         "md5": "d41d8cd98f00b204e9800998ecf8427e",
          *         "type": "image",
          *         "link": "https://example.com/file123"
          *       }
@@ -3995,24 +4111,21 @@ export interface components {
          * @enum {string}
          */
         QuestionTransferType: "any" | "exceptCurrent";
+        /**
+         * @description MD5 digest. Input accepts mixed case and a single optional extension. Stored names and upload link keys use lowercase hex without an extension.
+         * @example d41d8cd98f00b204e9800998ecf8427e
+         */
+        MediaFilename: string;
         /** @description Basic file metadata for upload, used in place of full File model for input */
         FileInput: {
-            /**
-             * @description MD5 hash of the file
-             * @example d41d8cd98f00b204e9800998ecf8427e
-             */
-            md5: string;
+            md5: components["schemas"]["MediaFilename"];
             type: components["schemas"]["PackageFileType"];
         };
         /** @description Basic file metadata */
         FileItem: {
             /** @example 727 */
             id?: number | null;
-            /**
-             * @description MD5 hash of the file
-             * @example d41d8cd98f00b204e9800998ecf8427e
-             */
-            md5: string;
+            md5: components["schemas"]["MediaFilename"];
             type: components["schemas"]["PackageFileType"];
             /**
              * @description GET link for file
@@ -4354,7 +4467,7 @@ export interface components {
             /** @description Themes in the round */
             themes: components["schemas"]["PackageTheme"][];
         };
-        /** @description Input for creating a new package; author is set via authentication */
+        /** @description Authentication determines the author. Uploads and replacements allow up to 300 question files and 300 answer files per question. Package limits are 1,000 questions, 100 tags and 2,000 entries total. Count each tag, logo, round, theme, question, choice option, question file and answer file once per occurrence, including repeated hashes. */
         PackageCreateInputData: {
             /**
              * @description Title of the package
@@ -4420,6 +4533,8 @@ export interface components {
         InputSocketIOAuth: {
             /** @example Q04nceF-7noEw52hAAAD */
             socketId: string;
+            /** @description Single-use result of auth-challenge on this connection. Expires after 30 seconds. */
+            challenge: string;
         };
         /** @enum {string} */
         PlayerRole: "showman" | "player" | "spectator";
@@ -4803,7 +4918,7 @@ export interface components {
          * @example error
          * @enum {string}
          */
-        SocketIOEvents: "error" | "disconnect" | "connection" | "games" | "chat-message" | "notifications";
+        SocketIOEvents: "error" | "disconnect" | "connection" | "auth-challenge" | "games" | "chat-message" | "notifications";
         /**
          * @example user-change
          * @enum {string}
@@ -6297,7 +6412,7 @@ export interface components {
             missing: string[];
             /** @description Subset of missing whose presence is unknown due to a timeout or storage error. Omitted when every check completed. */
             unchecked?: string[];
-            /** @description A fresh presigned PUT link per missing MD5 */
+            /** @description Length-bound PUT links for the subset of missing files with a size declared on this package version. */
             uploadLinks: {
                 [key: string]: string;
             };

@@ -17,7 +17,8 @@
       "endpoint": "POST /v1/auth/socket",
       "requestSchema": "#/components/schemas/InputSocketIOAuth",
       "sessionSecurity": "SessionAuth",
-      "description": "Send the connected Socket.IO socket id while authenticated by the HTTP session cookie. The server stores the socket session for later game action routing."
+      "challengeEvent": "auth-challenge",
+      "description": "After each connection, emit auth-challenge on /games with an acknowledgement callback and no payload. Send the returned single-use hex string and that socket's id with the HTTP session cookie within 30 seconds. Requesting another challenge replaces the previous one."
     },
     "delivery": {
       "errors": "Socket errors are emitted to the origin socket with the standard error event and payload { \"message\": string }.",
@@ -140,10 +141,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "examples": [
-                "some_filename.jpg"
-              ]
+              "$ref": "#/components/schemas/MediaFilename"
             }
           }
         ],
@@ -171,7 +169,8 @@
         }
       },
       "post": {
-        "summary": "Get link to upload file on server",
+        "summary": "Reserve a standalone image upload",
+        "description": "Requires a session, including for guests. The signed PUT requires the exact declared Content-Length, Content-MD5 and If-None-Match: *. A successful PUT does not update the avatar.",
         "tags": [
           "Files"
         ],
@@ -181,16 +180,31 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "examples": [
-                "some_filename.jpg"
-              ]
+              "$ref": "#/components/schemas/MediaFilename"
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["size"],
+                "properties": {
+                  "size": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Exact number of encoded bytes to upload"
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": "Get link that allows you to put the file",
+            "description": "A link bound to the admitted digest and byte length",
             "content": {
               "application/json": {
                 "schema": {
@@ -200,11 +214,41 @@
             }
           },
           "400": {
-            "description": "Bad filename",
+            "description": "Invalid digest or missing or invalid byte length",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BadFilenameResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The image or account quota would be exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many unexpired uploads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "The storage bucket would exceed its admission limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
                 }
               }
             }
@@ -227,7 +271,8 @@
         }
       },
       "delete": {
-        "summary": "Delete file from bucket",
+        "summary": "Remove an avatar",
+        "description": "Detaches the signed-in user's avatar if it matches the filename. A moderator with delete_file can remove another user's avatar only when the owner is unambiguous. Shared files and active game snapshots retain the object.",
         "tags": [
           "Files"
         ],
@@ -237,30 +282,50 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "examples": [
-                "some_filename.jpg"
-              ]
+              "$ref": "#/components/schemas/MediaFilename"
             }
           }
         ],
         "responses": {
           "204": {
-            "description": "Delete request send successfully",
+            "description": "Avatar removed or no matching file in use"
+          },
+          "400": {
+            "description": "Invalid filename or a file used only by packages",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeleteRequestResponse"
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
                 }
               }
             }
           },
-          "400": {
-            "description": "Bad filename",
+          "401": {
+            "description": "A session is required",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BadFilenameResponse"
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account cannot remove this avatar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The session account no longer exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
                 }
               }
             }
@@ -281,10 +346,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "examples": [
-                "74ae4b7771e8661ba7599debaeff5110"
-              ]
+              "$ref": "#/components/schemas/MediaFilename"
             }
           }
         ],
@@ -345,7 +407,7 @@
     },
     "/v1/packages": {
       "post": {
-        "summary": "Get upload links for every file in `content.json`",
+        "summary": "Save a package and reserve uploads for sized media",
         "tags": [
           "Packages"
         ],
@@ -382,7 +444,7 @@
             }
           },
           "413": {
-            "description": "The package references more than 1,000 distinct media files, or a file, package or uploader storage limit was exceeded. The message identifies the limit.",
+            "description": "The package exceeds a structural limit, references more than 1,000 distinct media files, or exceeds a file, package or uploader storage limit. The message identifies the limit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -393,6 +455,14 @@
                     }
                   }
                 }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many outstanding upload reservations",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/GeneralErrorResponse" }
               }
             }
           },
@@ -628,7 +698,7 @@
         }
       },
       "put": {
-        "summary": "Replace a package's content (author or edit_package permission); returns upload links for its files",
+        "summary": "Replace package content and reserve uploads for sized media",
         "tags": [
           "Packages"
         ],
@@ -671,7 +741,7 @@
             "description": "Package not found"
           },
           "413": {
-            "description": "The package references more than 1,000 distinct media files, or a file, package or uploader storage limit was exceeded. The message identifies the limit.",
+            "description": "The package exceeds a structural limit, references more than 1,000 distinct media files, or exceeds a file, package or uploader storage limit. The message identifies the limit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -682,6 +752,14 @@
                     }
                   }
                 }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many outstanding upload reservations",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/GeneralErrorResponse" }
               }
             }
           },
@@ -775,7 +853,7 @@
     "/v1/packages/{id}/upload": {
       "get": {
         "summary": "Upload state of a package's media",
-        "description": "For the package author or a user with edit_package. Checks unconfirmed media within the shared verification limits and returns fresh upload links for unconfirmed files. Marks the package ready once every file is confirmed and measured storage quotas pass.",
+        "description": "For the package author or a user with edit_package. Checks unconfirmed media within the shared verification limits and renews links only for pending files with a positive declared size. Marks the package ready once every file is confirmed and measured storage quotas pass.",
         "tags": [
           "Packages"
         ],
@@ -849,7 +927,7 @@
             }
           },
           "429": {
-            "description": "An upload check is active or cooling down for this package, or its content changed during the check.",
+            "description": "An upload check is active or cooling down, the content changed, or the account has too many outstanding uploads. Only transient check failures include Retry-After.",
             "headers": {
               "Retry-After": {
                 "schema": { "type": "integer", "example": 2 }
@@ -1141,6 +1219,7 @@
       },
       "patch": {
         "summary": "Update current user",
+        "description": "Selecting an avatar requires a nonempty object in storage. A rejected selection leaves the previous avatar and profile unchanged.",
         "tags": [
           "Users"
         ],
@@ -1161,6 +1240,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponseUser"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid user data or missing or empty avatar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Avatar exceeds the image or account limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Avatar verification is temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
                 }
               }
             }
@@ -1404,7 +1513,7 @@
     "/v1/auth/socket": {
       "post": {
         "summary": "Authorize socket.io connection",
-        "description": "Associates the authenticated HTTP session with a Socket.IO socket id. Call this after the Socket.IO connection is established and before emitting game events on the /games namespace.",
+        "description": "Bind the authenticated HTTP session to a live /games socket using its single-use auth-challenge acknowledgement. Wait for success before sending game events. Repeat after reconnecting.",
         "tags": [
           "Auth"
         ],
@@ -1420,7 +1529,22 @@
         },
         "responses": {
           "200": {
-            "description": "User logged in successfully"
+            "description": "Socket authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["serverTimeMs"],
+                  "properties": {
+                    "serverTimeMs": {
+                      "type": "integer",
+                      "format": "int64",
+                      "description": "Server epoch milliseconds at response time for game timer synchronization."
+                    }
+                  }
+                }
+              }
+            }
           },
           "400": {
             "description": "Socket authentication error",
@@ -3585,9 +3709,9 @@
           },
           "fileSizes": {
             "type": "object",
-            "description": "Bytes of each media file, keyed by MD5. Checked against the uploader's storage limits before any upload link is issued; files already stored use their recorded size.",
+            "description": "Exact lengths keyed by MD5. Only positive lengths can receive a signed PUT. Missing or zero sizes can reference existing objects but cannot authorize a new upload.",
             "propertyNames": {
-              "pattern": "^[a-fA-F0-9]{32}(\\.[A-Za-z0-9]+)?$"
+              "$ref": "#/components/schemas/MediaFilename"
             },
             "additionalProperties": {
               "type": "integer",
@@ -3901,12 +4025,9 @@
             ]
           },
           "avatar": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "examples": [
-              "filename_of_file_in_bucket"
+            "oneOf": [
+              { "$ref": "#/components/schemas/MediaFilename" },
+              { "type": "null" }
             ]
           }
         }
@@ -4907,7 +5028,7 @@
             },
             "examples": [
               {
-                "uniqueIdentifier": "https://example.com/upload/file.jpg"
+                "d41d8cd98f00b204e9800998ecf8427e": "https://example.com/upload/file.jpg"
               }
             ]
           },
@@ -4961,20 +5082,6 @@
         },
         "required": [
           "url"
-        ]
-      },
-      "DeleteRequestResponse": {
-        "type": "object",
-        "properties": {
-          "message": {
-            "type": "string",
-            "examples": [
-              "Delete request sent"
-            ]
-          }
-        },
-        "required": [
-          "message"
         ]
       },
       "PackageCorruptedResponse": {
@@ -5337,7 +5444,7 @@
             "text": "Option 3 with image",
             "file": {
               "id": 227,
-              "md5": "f99d8c12300b204as800998ecf90777",
+              "md5": "d41d8cd98f00b204e9800998ecf8427e",
               "type": "image",
               "link": "https://example.com/file123"
             }
@@ -5373,15 +5480,19 @@
           "any"
         ]
       },
+      "MediaFilename": {
+        "type": "string",
+        "description": "MD5 digest. Input accepts mixed case and a single optional extension. Stored names and upload link keys use lowercase hex without an extension.",
+        "pattern": "^[a-fA-F0-9]{32}([.][A-Za-z0-9]+)?$",
+        "examples": [
+          "d41d8cd98f00b204e9800998ecf8427e"
+        ]
+      },
       "FileInput": {
         "type": "object",
         "properties": {
           "md5": {
-            "type": "string",
-            "description": "MD5 hash of the file",
-            "examples": [
-              "d41d8cd98f00b204e9800998ecf8427e"
-            ]
+            "$ref": "#/components/schemas/MediaFilename"
           },
           "type": {
             "$ref": "#/components/schemas/PackageFileType"
@@ -5406,11 +5517,7 @@
             ]
           },
           "md5": {
-            "type": "string",
-            "description": "MD5 hash of the file",
-            "examples": [
-              "d41d8cd98f00b204e9800998ecf8427e"
-            ]
+            "$ref": "#/components/schemas/MediaFilename"
           },
           "type": {
             "$ref": "#/components/schemas/PackageFileType"
@@ -6544,6 +6651,7 @@
             "items": {
               "$ref": "#/components/schemas/PackageTag"
             },
+            "maxItems": 100,
             "description": "Tags for the package. Can be null or an array of tag objects",
             "examples": [
               [
@@ -6590,20 +6698,28 @@
           "rounds",
           "title"
         ],
-        "description": "Input for creating a new package; author is set via authentication"
+        "description": "Authentication determines the author. Uploads and replacements allow up to 300 question files and 300 answer files per question. Package limits are 1,000 questions, 100 tags and 2,000 entries total. Count each tag, logo, round, theme, question, choice option, question file and answer file once per occurrence, including repeated hashes."
       },
       "InputSocketIOAuth": {
         "type": "object",
         "properties": {
           "socketId": {
             "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
             "examples": [
               "Q04nceF-7noEw52hAAAD"
             ]
+          },
+          "challenge": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Single-use result of auth-challenge on this connection. Expires after 30 seconds."
           }
         },
         "required": [
-          "socketId"
+          "socketId",
+          "challenge"
         ]
       },
       "PlayerRole": {
@@ -7642,6 +7758,7 @@
           "error",
           "disconnect",
           "connection",
+          "auth-challenge",
           "games",
           "chat-message",
           "notifications"
@@ -11692,7 +11809,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "A fresh presigned PUT link per missing MD5"
+            "description": "Length-bound PUT links for the subset of missing files with a size declared on this package version."
           }
         },
         "required": [

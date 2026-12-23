@@ -4,12 +4,20 @@
 ## Environment type ("dev" | "prod" | "test")
 ENV=
 
-# "*" will allow all origins. To set specific origin domain use this: "localhost,some-host,another-host"
-# Important for custom hosts - Do not set leading dot ".", type only domain itself.
-CORS_ORIGINS=
-# Optional, by default will use CORS_ORIGINS
+# Production requires exact, comma-separated browser origins. Include scheme,
+# hostname and any non-default port. No paths, trailing slashes or wildcards.
+# Include the app origin even when the API also serves the web app.
+# Local development and tests allow "*" when no list is set.
+CORS_ORIGINS=https://openquester.app,https://dev.openquester.app
+# Optional override for Socket.IO. Defaults to CORS_ORIGINS.
+# Discord Activity adds its own exact origin when enabled.
 SOCKET_IO_CORS_ORIGINS=
-SOCKET_IO_ADMIN_UI_ENABLE=
+# Keep SameSite=Lax for ordinary sessions, including Pages and same-site hosts.
+# Set true only for a trusted web app on a separate site that needs a
+# SameSite=None Secure session. Activity uses a separate partitioned cookie.
+SESSION_CROSS_SITE=false
+# Enabling the Socket.IO admin UI requires both credentials.
+SOCKET_IO_ADMIN_UI_ENABLE=false
 SOCKET_IO_ADMIN_UI_USERNAME=
 SOCKET_IO_ADMIN_UI_PASSWORD=
 # Comma-separated list of admin emails that should receive all permissions on startup

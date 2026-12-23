@@ -21,13 +21,6 @@ export class FileService {
   }
 
   /**
-   * Remove file record from DB if it exists
-   */
-  public async removeFile(filename: string) {
-    return this.fileRepository.removeFile(filename);
-  }
-
-  /**
    * Check which filenames exist in the database
    * Returns only the filenames that were found
    */

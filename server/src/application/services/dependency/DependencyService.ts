@@ -1,5 +1,6 @@
 import { singleton } from "tsyringe";
 
+import { type userId } from "domain/types/ids";
 import { FileService } from "application/services/file/FileService";
 import { FileUsageService } from "application/services/file/FileUsageService";
 
@@ -15,17 +16,9 @@ export class DependencyService {
     //
   }
 
-  /**
-   * Return array of file usage
-   */
-  public async getFileUsage(filename: string) {
+  public async getRemovalContext(filename: string, actorId: userId) {
     const file = await this.fileService.getFileByFilename(filename);
-
-    if (!file) {
-      return [];
-    }
-
-    return this.fileUsageService.getUsage(file);
+    return file ? this.fileUsageService.getRemovalContext(file, actorId) : null;
   }
 
   /**

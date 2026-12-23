@@ -166,17 +166,6 @@ export class SocketActionHooks {
     const data = result.data as GameJoinOutputData;
     const currentUserId = action.playerId;
 
-    const existingPlayerIds = data.players
-      .filter((p) => p.meta.id !== currentUserId)
-      .map((p) => p.meta.id);
-
-    if (existingPlayerIds.length > 0) {
-      await this.userNotificationRoomService.subscribeToMultipleUserNotifications(
-        action.socketId,
-        existingPlayerIds
-      );
-    }
-
     // A paused game keeps its saved timer, so a rejoining showman still gets the question
     const timer = await this.getQuestionTimer(game);
     const currentId = timer || game.gameState.scriptProgress ? game.gameState.currentQuestion?.id : undefined;

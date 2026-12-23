@@ -27,9 +27,11 @@ export enum ClientResponse {
 
   // Validation
   VALIDATION_ERROR = "validation_error",
+  TOO_MANY_REQUESTS = "too_many_requests",
   BAD_USER_ID = "bad_user_id",
   BAD_ID_PROVIDED = "bad_id_provided",
   NO_AVATAR = "no_avatar",
+  AVATAR_CHECK_UNAVAILABLE = "avatar_check_unavailable",
   CANNOT_PARSE_USER_DATA = "cannot_parse_user_data",
   INVALID_INPUT = "invalid_input",
 
@@ -38,6 +40,7 @@ export enum ClientResponse {
   PACKAGE_CONTENT_STEP_LIMIT = "package_content_step_limit",
   PACKAGE_CONTENT_FILE_LIMIT = "package_content_file_limit",
   PACKAGE_MEDIA_FILE_LIMIT = "package_media_file_limit",
+  PACKAGE_STRUCTURE_LIMIT = "package_structure_limit",
   PACKAGE_NOT_FOUND = "package_not_found",
   PACKAGE_CORRUPTED = "package_corrupted",
   ORDER_DUPLICATED = "order_duplicated",
@@ -157,6 +160,7 @@ export enum ClientResponse {
   STORAGE_FILE_TOO_LARGE = "storage_file_too_large",
   STORAGE_PACKAGE_TOO_LARGE = "storage_package_too_large",
   STORAGE_QUOTA_EXCEEDED = "storage_quota_exceeded",
+  UPLOADS_PENDING = "uploads_pending",
   STORAGE_FULL = "storage_full",
   STORAGE_SIGN_IN_TO_UPLOAD = "storage_sign_in_to_upload",
   STORAGE_SIGN_IN_TO_READ = "storage_sign_in_to_read",
@@ -169,8 +173,5 @@ export enum ClientResponse {
 
   // Question reports
   QUESTION_REPORT_ALREADY_SENT = "question_report_already_sent",
-  QUESTION_REPORT_NOT_FOUND = "question_report_not_found",
-
-  // Other
-  DELETE_REQUEST_SENT = "delete_request_sent"
+  QUESTION_REPORT_NOT_FOUND = "question_report_not_found"
 }

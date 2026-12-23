@@ -10,7 +10,7 @@ import { UPLOAD_PACKAGE_LINKS_EXPIRES_IN } from "domain/constants/storage";
 import { ClientResponse } from "domain/enums/ClientResponse";
 import { HttpStatus } from "domain/enums/HttpStatus";
 import { Permissions } from "domain/enums/Permissions";
-import { validatePackageContentLimits } from "domain/validators/validatePackageContentLimits";
+import { validatePackageUploadLimits } from "domain/validators/validatePackageContentLimits";
 import { ClientError } from "domain/errors/ClientError";
 import { PackageDTO } from "domain/types/dto/package/PackageDTO";
 import { PackageUploadResponse } from "domain/types/package/PackageUploadResponse";
@@ -23,7 +23,7 @@ import { ILogger } from "shared/logging/ILogger";
 import { LogPrefix } from "shared/logging/LogPrefix";
 import { S3FileUrlBuilder } from "infrastructure/storage/S3FileUrlBuilder";
 import { ValueUtils } from "domain/utils/ValueUtils";
-import { PackageStorageService } from "application/services/package/PackageStorageService";
+import { UploadLinkService } from "application/services/storage/UploadLinkService";
 import { UserSessionService } from "application/services/user/UserSessionService";
 import { StorageCleanupService } from "application/services/storage/StorageCleanupService";
 import { StorageQuotaService } from "application/services/storage/StorageQuotaService";
@@ -40,7 +40,7 @@ import { type EditablePackage } from "application/types/package/EditablePackage"
 export class PackageService {
   constructor(
     private readonly packageRepository: PackageRepository,
-    private readonly packageStorageService: PackageStorageService,
+    private readonly uploadLinks: UploadLinkService,
     private readonly fileUrlBuilder: S3FileUrlBuilder,
     private readonly userSessionService: UserSessionService,
     private readonly storageQuotaService: StorageQuotaService,
@@ -111,22 +111,24 @@ export class PackageService {
       throw new ClientError(ClientResponse.PACKAGE_AUTHOR_NOT_FOUND);
     }
 
-    validatePackageContentLimits(request.content);
-    const unverifiedFileSizes = await this.storageQuotaService.assertPackageFits(
+    validatePackageUploadLimits(request.content);
+    const plan = await this.storageQuotaService.assertPackageFits(
       author,
       request.content,
-      request.fileSizes
+      request.fileSizes,
+      undefined,
+      expiresIn
     );
-    const { pack, files } = await this.packageRepository.create(
+    const { pack } = await this.packageRepository.create(
       request.content,
       author,
       undefined,
-      request.sourceHash ?? null
+      request.sourceHash ?? null,
+      plan
     );
-    await this.storageRepository.setDeclaredSizes(unverifiedFileSizes);
     const uploadStatus = await this.packageUploadService.markSaved(pack.id);
 
-    const links = await this.packageStorageService.generateUploadLinks(files, expiresIn);
+    const links = await this.uploadLinks.sign(plan);
 
     return {
       id: pack.id,
@@ -153,8 +155,7 @@ export class PackageService {
 
   /**
    * Replaces a package's content in place. Allowed for its author and for
-   * users with EDIT_PACKAGE. Returns upload links for every file it uses;
-   * files already in storage answer the upload with 412, which clients skip.
+   * users with EDIT_PACKAGE. Only pending files with declared sizes get links.
    */
   public async updatePackageForSession(
     editable: EditablePackage,
@@ -163,27 +164,28 @@ export class PackageService {
   ): Promise<PackageUploadResponse> {
     const { user, pack: packageEntity } = editable;
     const packageId = packageEntity.id;
-    validatePackageContentLimits(request.content);
+    validatePackageUploadLimits(request.content);
     // Limits are the author's: an editor with EDIT_PACKAGE fixes someone else's package.
-    const unverifiedFileSizes = await this.storageQuotaService.assertPackageFits(
+    const plan = await this.storageQuotaService.assertPackageFits(
       packageEntity.author ?? user,
       request.content,
       request.fileSizes,
-      packageId
+      packageId,
+      expiresIn
     );
     const previousFilenames = await this.storageRepository.getPackageFilenames(packageId);
     // The repository replaces content in place; package identity and original author stay intact.
-    const { pack, files } = await this.packageRepository.create(
+    const { pack } = await this.packageRepository.create(
       request.content,
       user,
       packageId,
-      request.sourceHash
+      request.sourceHash,
+      plan
     );
-    await this.storageRepository.setDeclaredSizes(unverifiedFileSizes);
     // Media the edit dropped is deleted unless something else still uses it.
     await this.storageCleanupService.removeIfUnused(previousFilenames);
     const uploadStatus = await this.packageUploadService.markSaved(pack.id);
-    const links = await this.packageStorageService.generateUploadLinks(files, expiresIn);
+    const links = await this.uploadLinks.sign(plan);
 
     return { id: pack.id, uploadLinks: links, uploadStatus };
   }
@@ -197,9 +199,9 @@ export class PackageService {
     sessionUserId: number | undefined,
     packageId: number
   ): Promise<PackageUploadStateDTO> {
-    const { pack } = await this.getEditablePackage(sessionUserId, packageId);
+    const { pack, user } = await this.getEditablePackage(sessionUserId, packageId);
 
-    return this.packageUploadService.getState(pack);
+    return this.packageUploadService.getState(pack, pack.author ?? user);
   }
 
   /**

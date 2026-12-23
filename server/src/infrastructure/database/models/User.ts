@@ -6,7 +6,7 @@ import {
   JoinTable,
   ManyToMany,
   OneToMany,
-  OneToOne,
+  ManyToOne,
   PrimaryGeneratedColumn,
   Unique,
   UpdateDateColumn
@@ -61,7 +61,7 @@ export class User implements UserModel {
   @Column({ type: "date", nullable: true })
   birthday?: Date | null;
 
-  @OneToOne(() => File, { nullable: true })
+  @ManyToOne(() => File, { nullable: true })
   @JoinColumn({ name: "avatar" })
   avatar?: File | null;
 
@@ -76,6 +76,9 @@ export class User implements UserModel {
 
   @Column({ default: false })
   is_banned!: boolean;
+
+  @Column({ type: "integer", default: 0, select: false })
+  session_version!: number;
 
   @Column({ default: false })
   is_guest!: boolean;

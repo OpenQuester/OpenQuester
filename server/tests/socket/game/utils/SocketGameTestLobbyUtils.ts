@@ -8,7 +8,6 @@ import { GameCreateDTO } from "domain/types/dto/game/GameCreateDTO";
 import { ButtonPressMode } from "domain/enums/game/GameSettings";
 import type { GameSettingsInput } from "domain/types/dto/game/settings/GameSettingsDTO";
 import { PlayerRole } from "domain/types/game/PlayerRole";
-import { ValueUtils } from "domain/utils/ValueUtils";
 import { ErrorEventPayload } from "domain/types/socket/events/ErrorEventPayload";
 import { GameStartEventPayload } from "domain/types/socket/events/game/GameStartEventPayload";
 import {
@@ -20,7 +19,7 @@ import { container } from "tsyringe";
 import { File } from "infrastructure/database/models/File";
 import { User } from "infrastructure/database/models/User";
 import { PackageUtils, TEST_MEDIA_FILE_MD5 } from "tests/utils/PackageUtils";
-import { In, Repository } from "typeorm";
+import { Repository } from "typeorm";
 
 import { SocketGameTestEventUtils } from "./SocketGameTestEventUtils";
 import { SocketGameTestUserUtils } from "./SocketGameTestUserUtils";
@@ -115,11 +114,9 @@ export class SocketGameTestLobbyUtils {
   }
 
   private async markTestMediaStored(userRepo: Repository<User>): Promise<void> {
-    const filenames = [TEST_MEDIA_FILE_MD5, ValueUtils.getRawFilename(TEST_MEDIA_FILE_MD5)];
-
     await userRepo.manager
       .getRepository(File)
-      .update({ filename: In(filenames) }, { size: 0, size_verified_at: new Date() });
+      .update({ filename: TEST_MEDIA_FILE_MD5 }, { size: 0, size_verified_at: new Date() });
   }
 
   async createGameWithShowman(

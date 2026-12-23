@@ -7,8 +7,16 @@ with automatic cleanup of their files and accounts.
 
 ## Model
 
-- Media is content-addressed: the S3 key is the file's MD5, so identical files
-  are stored once. Deduplication saves bucket space, not user quota.
+- The lowercase 32-digit MD5 identifies one file row and one S3 object.
+  Input may use uppercase hex and one alphanumeric extension. Links, sizes,
+  usages and game snapshots all use the digest. Conflicting size declarations
+  for the same digest are charged at the largest declared value.
+- Migration 0.34.5 redirects every usage, avatar and package reference to the
+  same row before removing aliases. It locks writes to the file table and
+  all six referencing tables, so schedule a maintenance window and stop old
+  writers before upgrading. It keeps the most recently verified size
+  and the newest creation time for cleanup. Rollback removes the constraints,
+  but cannot recreate old aliases or IDs. Retain a backup for a full rollback.
 - `file.size` holds each file's bytes: declared by the uploader
   (`fileSizes` in `POST`/`PUT /v1/packages`), then confirmed from storage
   (`size_verified_at`) by `HeadObject` on the user's next upload and by the
@@ -54,12 +62,38 @@ and their existing uploads completed.
 On an upload, previously declared file sizes are confirmed before evaluating
 file and package limits, so that upload uses any newly measured storage sizes.
 
-Avatars (`PATCH /v1/me` with a new avatar) are checked against the picture
-limit and the total using the stored object's real size.
+Every explicit avatar selection in `PATCH /v1/me` requires a fresh storage
+measurement. A missing or empty object returns 400, an unavailable storage
+check returns 503 and exceeding picture or account limits returns 413.
+The previous avatar and its usage remain unchanged on failure. A file row,
+a presigned link or a nightly measurement alone never assigns an avatar.
 Replacement excludes the old avatar's usage, but the old file still counts
 if one of the user's packages references it. The new avatar counts once even
 when it is already used in their packages.
-`POST /v1/files/{filename}` needs a session (guests included).
+
+## Upload reservations
+
+`POST /v1/files/{filename}` requires a session (guests included) and a JSON
+body with a positive integer `size` in bytes. Use the final encoded length.
+This standalone route applies the account's image limit. Package create and
+replacement use `fileSizes` and persist each approved length on that package's
+usage for resume. A missing or zero length yields no PUT grant.
+
+Migration 0.34.6 adds `upload_reservation` and `file_usage.upload_size`.
+Before signing, a PostgreSQL transaction serializes admission to the shared
+bucket. It charges the maximum of referenced and reserved bytes for each
+digest once per account and once globally. Editing another author's package
+charges the author. A refused budget rolls back the associated writes.
+The account can have up to 16 standalone and 2,000 total unexpired distinct
+digests (two full packages). Renewing a digest reuses its slot. Admission
+returns 413 for size limits, 429 for the count limit and 507 for the bucket.
+
+PUT signatures bind Content-Length, Content-MD5 and If-None-Match. Links
+last at most two hours. An accepted object replaces the pending charge for
+the same digest. A live link remains accounted for if its original reference
+is removed. Every five minutes the upload job releases up to 1,000 expired
+reservations and passes abandoned files through the shared cleanup checks.
+Drain existing unsigned-length links before relying on the new limits.
 
 Clients that send no `fileSizes` are checked with the
 sizes already known at creation. Before new or replaced content becomes
@@ -70,10 +104,7 @@ declarations cannot make over-quota content playable. The upload state
 endpoint returns 413 (or 507 for the bucket) until it fits. Game creation and
 package changes return 409 while the saved status is uploading.
 
-This is an acceptance limit, not an S3 transfer limit: presigned PUTs and the
-generic file endpoint can still receive bytes before they are checked.
-Rejected packages remain `uploading` and retain their references until edited
-or deleted. Existing ready packages and running games are not revalidated.
+Existing ready packages and running games are not revalidated.
 
 ## Cleanup
 
@@ -82,14 +113,20 @@ or deleted. Existing ready packages and running games are not revalidated.
   locked and checked for uses again just before they are deleted, and only
   the rows actually deleted lose their stored objects, so a package that
   starts using a file meanwhile keeps it.
+- `DELETE /v1/files/{filename}` detaches only the caller's matching avatar and
+  its user usage in a transaction. A moderator with `delete_file` may act on
+  another account only when the owner is unambiguous. The same cleanup checks
+  apply after detaching, including when a package no longer exists.
 - Active game package snapshots retain their media even after the source
   package is edited or deleted. Cleanup checks the snapshot's `files` index;
   older snapshots without that index are read from their metadata and full
   question fields. Reads do not renew the snapshot TTL. Once the last snapshot
   is removed or expires, the files become eligible for later cleanup.
 - Nightly (`S3FilesCleanupJob`, `CRON_S3_CLEANUP_EXPRESSION`):
-  unused files older than 24 hours are deleted, objects with no database row
-  are deleted, and every stored file's size is recorded from the listing.
+  unused files older than 24 hours are deleted. The listing records sizes
+  only at canonical media paths. Objects there with no file row are removed
+  after checking running games and rechecking for new rows. Other keys and
+  the configured ignored folder are left alone.
 - Nightly (`GuestCleanupJob`, `CRON_GUEST_CLEANUP_EXPRESSION`, default 4 AM):
   guests not seen for `GUEST_INACTIVE_DAYS` (default 30) are deleted with
   their avatar. Each batch is removed in a database transaction, followed by

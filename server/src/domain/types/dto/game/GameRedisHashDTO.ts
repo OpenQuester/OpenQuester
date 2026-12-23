@@ -6,6 +6,8 @@ export interface GameRedisHashDTO {
   isPrivate: string; // '0' | '1'
   ageRestriction: string;
   players: string; // JSON string of Player[]
+  /** Admission hint for host-only commands. Handlers recheck the roster under the lock. */
+  activeShowmanId?: string;
   maxPlayers: string;
   startedAt: string; // Empty string if null
   finishedAt: string; // Empty string if null

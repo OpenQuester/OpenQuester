@@ -5,6 +5,7 @@ import { container } from "tsyringe";
 
 import { DiscordEntryPointService } from "application/services/discord/DiscordEntryPointService";
 import { GameService } from "application/services/game/GameService";
+import { UserService } from "application/services/user/UserService";
 import { RedisService } from "application/services/redis/RedisService";
 import { getDiscordActivityLockKey } from "domain/constants/discord";
 import { AgeRestriction } from "domain/enums/game/AgeRestriction";
@@ -161,6 +162,29 @@ describe("Discord Activity", () => {
       maxPlayers: 4
     };
   }
+
+  it("blocks banned Discord sign-ins and keeps old sessions revoked after unban", async () => {
+    const { user, cookie } = await joinCall("listener");
+    const users = container.resolve(UserService);
+    const website = () =>
+      http.post("/v1/auth/oauth2").send({
+        oauthProvider: "discord",
+        tokenSchema: "Bearer",
+        token: "token-listener"
+      });
+    await users.ban(user.id);
+    expect((await website()).status).toBe(401);
+    expect((await activityLogin("code-listener")).status).toBe(401);
+    expect(await userRepo.countBy({ discord_id: user.discord_id! })).toBe(1);
+    await users.unban(user.id);
+    await http.get("/v1/me").set("Cookie", cookie).expect(401);
+    const signedIn = await website();
+    expect(signedIn.status).toBe(200);
+    await http
+      .get("/v1/me")
+      .set("Cookie", sessionCookie(signedIn.headers["set-cookie"]))
+      .expect(200);
+  });
 
   describe("launch command", () => {
     it("registers the Activity's entry point command once at startup", async () => {

@@ -58,7 +58,10 @@ export function useChangeAvatar() {
       const { bytes, name } = await squareAvatar(file);
       const md5 = md5Hex(bytes);
       const { url } = await unwrap(
-        api.POST("/v1/files/{filename}", { params: { path: { filename: md5 } } }),
+        api.POST("/v1/files/{filename}", {
+          params: { path: { filename: md5 } },
+          body: { size: bytes.byteLength },
+        }),
       );
       await put({ url, file: { md5, type: "image", name, bytes } });
       return (await unwrap(api.PATCH("/v1/me", { body: { avatar: md5 } }))) as User;

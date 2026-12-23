@@ -1,6 +1,13 @@
 import { describe, expect, it, jest } from "@jest/globals";
 
-import { lockKey } from "domain/constants/redisKeys";
+import {
+  actionRateKey,
+  gameKey,
+  lockKey,
+  queueBytesKey,
+  queueKey
+} from "domain/constants/redisKeys";
+import { ACTION_QUEUE_LIMITS } from "domain/constants/game";
 import { GameActionType } from "domain/enums/GameActionType";
 import { QUEUE_ACTION_AND_TRY_LOCK_SCRIPT } from "domain/lua/actionLuaScripts";
 import { type GameAction, type SerializedGameAction } from "domain/types/action/GameAction";
@@ -27,6 +34,9 @@ describe("GameActionQueueService", () => {
         _keyCount: number,
         _queueKey: string,
         _lockKey: string,
+        _bytesKey: string,
+        _rateKey: string,
+        _gameKey: string,
         _serializedAction: string,
         token: string
       ): Promise<[number, string]> => [1, token]
@@ -43,23 +53,29 @@ describe("GameActionQueueService", () => {
     });
     expect(evalRedis).toHaveBeenCalledWith(
       QUEUE_ACTION_AND_TRY_LOCK_SCRIPT,
-      2,
+      5,
       "game:action:queue:GAME1",
       lockKey("GAME1"),
+      queueBytesKey(queueKey("GAME1")),
+      actionRateKey(42),
+      gameKey("GAME1"),
       expect.any(String),
       result.lockToken,
-      20
+      20,
+      ACTION_QUEUE_LIMITS.ttlSeconds,
+      ACTION_QUEUE_LIMITS.count,
+      ACTION_QUEUE_LIMITS.bytes,
+      ACTION_QUEUE_LIMITS.perSecond,
+      ""
     );
 
-    const serialized = JSON.parse(evalRedis.mock.calls[0][4] as string) as SerializedGameAction;
+    const serialized = JSON.parse(evalRedis.mock.calls[0][7]) as SerializedGameAction;
     expect(serialized.timestamp).toBe(action.timestamp.toISOString());
     expect(serialized.payload).toBe(JSON.stringify(action.payload));
   });
 
   it("still queues an action when another processor owns the lock", async () => {
-    const evalRedis = jest.fn(
-      async (): Promise<[number, string]> => [0, ""]
-    );
+    const evalRedis = jest.fn(async (): Promise<[number, string]> => [0, ""]);
     const service = new GameActionQueueService({ eval: evalRedis } as unknown as RedisService);
 
     const result = await service.queueActionAndTryStartProcessor(createAction());
