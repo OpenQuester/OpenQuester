@@ -162,37 +162,40 @@ describe("Game action admission", () => {
       expect((await enqueue(action(3))).shouldProcessQueue).toBe(true);
     }));
 
-  it("admits a disconnect once after draining a stale forced leave for a rejoined player", () =>
-    suite.scenario(async (scenario) => {
-      const { gameId, playerSockets, playerUsers, showmanSocket } =
-        await suite.utils.setupGameTestEnvironment(suite.userRepo, suite.app, 2, 0);
-      await scenario.assert.waitForActionsComplete({ gameId });
-      // A legacy queue without a byte counter forces drainOnly on the first attempt.
-      const staleLeave = {
-        ...action(1, playerUsers[1].id),
-        gameId,
-        type: GameActionType.LEAVE,
-        userData: undefined,
-        socketId: "revoked-socket"
-      };
-      await redis.rpush(queueKey(gameId), queue.serializeAction(staleLeave));
+  it.each([GameActionType.LEAVE, GameActionType.DISCONNECT])(
+    "admits a disconnect once after draining a stale %s for a rejoined player",
+    (type) =>
+      suite.scenario(async (scenario) => {
+        const { gameId, playerSockets, playerUsers, showmanSocket } =
+          await suite.utils.setupGameTestEnvironment(suite.userRepo, suite.app, 2, 0);
+        await scenario.assert.waitForActionsComplete({ gameId });
+        // A legacy queue without a byte counter forces drainOnly on the first attempt.
+        const staleCleanup = {
+          ...action(1, playerUsers[1].id),
+          gameId,
+          type,
+          userData: undefined,
+          socketId: "revoked-socket"
+        };
+        await redis.rpush(queueKey(gameId), queue.serializeAction(staleCleanup));
 
-      const probe = scenario.createAcceptedActionProbe({
-        gameId,
-        actionType: GameActionType.DISCONNECT
-      });
-      const accepted = probe.waitForCount(1);
-      const left = scenario.waitForEvent(showmanSocket, SocketIOGameEvents.LEAVE);
-      const disconnected = scenario.waitForEvent(playerSockets[0], "disconnect");
-      scenario.actor(playerSockets[0]).disconnect();
-      await Promise.all([disconnected, accepted, left]);
-      await scenario.assert.waitForActionsComplete({ gameId });
-      expect(probe.records()).toHaveLength(1);
-      const game = await suite.utils.getGameFromGameService(gameId);
-      const active = game.getActivePlayers().map((player) => player.meta.id);
-      expect(active).not.toContain(playerUsers[0].id);
-      expect(active).toContain(playerUsers[1].id);
-    }));
+        const probe = scenario.createAcceptedActionProbe({
+          gameId,
+          actionType: GameActionType.DISCONNECT
+        });
+        const accepted = probe.waitForCount(1);
+        const left = scenario.waitForEvent(showmanSocket, SocketIOGameEvents.LEAVE);
+        const disconnected = scenario.waitForEvent(playerSockets[0], "disconnect");
+        scenario.actor(playerSockets[0]).disconnect();
+        await Promise.all([disconnected, accepted, left]);
+        await scenario.assert.waitForActionsComplete({ gameId });
+        expect(probe.records()).toHaveLength(1);
+        const game = await suite.utils.getGameFromGameService(gameId);
+        const active = game.getActivePlayers().map((player) => player.meta.id);
+        expect(active).not.toContain(playerUsers[0].id);
+        expect(active).toContain(playerUsers[1].id);
+      })
+  );
 
   it("retries the original forced leave after revocation when the reserve is busy", () =>
     suite.scenario(async (scenario) => {
@@ -212,7 +215,7 @@ describe("Game action admission", () => {
           new ClientError(ClientResponse.TOO_MANY_REQUESTS, HttpStatus.TOO_MANY_REQUESTS)
         );
       try {
-        const revoked = container.resolve(UserService).revokeSocket(playerUsers[0].id);
+        const revoked = container.resolve(UserService).revokeSocket(playerUsers[0].id, "moderation");
         await Promise.all([revoked, disconnected, accepted, left]);
         await scenario.assert.waitForActionsComplete({ gameId });
         expect(admission).toHaveBeenCalledTimes(2);

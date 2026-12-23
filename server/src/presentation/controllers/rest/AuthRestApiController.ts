@@ -103,7 +103,7 @@ export class AuthRestApiController {
       throw new ClientError(ClientResponse.SOCKET_LOGGED_IN);
     }
 
-    await this.userService.revokeSocket(userId);
+    await this.userService.revokeSocket(userId, "replacement");
     const mutedUntil = await this.userService.getActiveMutedUntil(asUserId(userId));
 
     const bound = await this.socketUserDataService.set(authDTO.socketId, {

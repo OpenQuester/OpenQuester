@@ -144,7 +144,7 @@ That’s what prevents race conditions like double-scoring, double-advancing, et
 Note: the system guarantees **no overlap**, not a magical “perfect fairness” in network timing.
 Order is basically “who reached Redis first”.
 
-The dispatcher reads the Redis session and includes its account version in the action. Direct and queued player commands check the current Redis binding and PostgreSQL account in parallel before handling the action. A delayed command loses authority when the socket is replaced or the account is banned. Transport disconnects check binding ownership for cleanup. Server-generated actions use the existing internal path.
+The dispatcher reads the Redis session and includes its account version in the action. Direct and queued player commands check the current Redis binding and PostgreSQL account in parallel before handling the action. A delayed command loses authority when the socket is replaced or the account is banned. Transport disconnects check binding ownership for cleanup. After binding revocation, replacement submits a server-side disconnect so a finalist preparing media keeps the right to answer. Account moderation submits a forced leave. Both skip stale cleanup if a new socket has already rejoined the same game.
 
 ## Common queued action scenarios
 

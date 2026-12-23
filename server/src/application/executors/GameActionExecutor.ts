@@ -350,9 +350,8 @@ export class GameActionExecutor {
         if (boundSocket !== action.socketId) {
           throw new ClientError(ClientResponse.SOCKET_USER_NOT_AUTHENTICATED);
         }
-      } else if (action.type === GameActionType.LEAVE) {
-        // Revocation removed the original binding. A replacement may already
-        // have rejoined this game while the forced leave waited for admission.
+      } else if (action.type === GameActionType.LEAVE || action.type === GameActionType.DISCONNECT) {
+        // Internal cleanup can reach the queue after a replacement has rejoined.
         const boundSocket = await this.socketUsers.findSocketIdByUserId(action.playerId);
         if (boundSocket) {
           const session = await this.socketUsers.getSocketData(boundSocket);
