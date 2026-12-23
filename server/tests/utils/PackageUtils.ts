@@ -11,7 +11,7 @@ import { PackageRoundType } from "domain/types/package/PackageRoundType";
 import { ShortUserInfo } from "domain/types/user/ShortUserInfo";
 import { TEST_TIMEOUTS } from "tests/utils/TestTimeouts";
 
-export const TEST_MEDIA_FILE_MD5 = "d41d8cd98f00b204e9800998ecf8427e.png";
+export const TEST_MEDIA_FILE_MD5 = "d41d8cd98f00b204e9800998ecf8427e";
 
 export class PackageUtils {
   constructor() {
@@ -49,7 +49,7 @@ export class PackageUtils {
                   ? [
                       {
                         file: {
-                          md5: TEST_MEDIA_FILE_MD5,
+                          md5: `${TEST_MEDIA_FILE_MD5}.png`,
                           type: PackageFileType.IMAGE
                         },
                         displayTime: null,

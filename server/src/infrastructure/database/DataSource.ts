@@ -76,6 +76,7 @@ import { AddSecretRules_0_34_1_1794418572612 as AddSecretRules } from "infrastru
 import { AddOptionSourceLabel_0_34_2_1794418572613 as AddOptionSourceLabel } from "infrastructure/database/migrations/0.34.2_AddOptionSourceLabel_1794418572613";
 import { AddQuestionAuthoredContent_0_34_3_1794418572614 as AddQuestionAuthoredContent } from "infrastructure/database/migrations/0.34.3_AddQuestionAuthoredContent_1794418572614";
 import { AddQuestionScript_0_34_4_1794418572615 as AddQuestionScript } from "infrastructure/database/migrations/0.34.4_AddQuestionScript_1794418572615";
+import { CanonicalMediaIdentity_0_34_5_1794418572616 as CanonicalMediaIdentity } from "infrastructure/database/migrations/0.34.5_CanonicalMediaIdentity_1794418572616";
 import { QuestionReport } from "infrastructure/database/models/report/QuestionReport";
 import { StorageLimit } from "infrastructure/database/models/StorageLimit";
 
@@ -230,7 +231,8 @@ export const AppDataSource = new DataSource({
     AddSecretRules,
     AddOptionSourceLabel,
     AddQuestionAuthoredContent,
-    AddQuestionScript
+    AddQuestionScript,
+    CanonicalMediaIdentity
   ],
   poolSize: env.DB_POOL_SIZE,
   migrationsRun: true,

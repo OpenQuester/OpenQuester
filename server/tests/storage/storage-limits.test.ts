@@ -11,6 +11,8 @@ import {
 import { container } from "tsyringe";
 import { In, type DataSource, type Repository } from "typeorm";
 
+import { CanonicalMediaIdentity_0_34_5_1794418572616 } from "infrastructure/database/migrations/0.34.5_CanonicalMediaIdentity_1794418572616";
+import { CronJobFactory } from "application/factories/CronJobFactory";
 import { GuestCleanupJob } from "application/jobs/GuestCleanupJob";
 import { StorageCleanupService } from "application/services/storage/StorageCleanupService";
 import { PackageStore } from "infrastructure/database/repositories/PackageStore";
@@ -35,6 +37,7 @@ import { PlayerGameStats } from "infrastructure/database/models/statistics/Playe
 import { DI_TOKENS } from "shared/di/tokens";
 import { Environment } from "shared/config/Environment";
 import { type ILogger } from "shared/logging/ILogger";
+import { S3FileUrlBuilder } from "infrastructure/storage/S3FileUrlBuilder";
 import { S3ObjectStorage } from "infrastructure/storage/S3ObjectStorage";
 import { createHttpTestClient, type HttpTestClient } from "tests/e2e/harness/HttpTestClient";
 import { ServerTestHarness } from "tests/e2e/harness/ServerTestHarness";
@@ -134,6 +137,17 @@ describe("Storage limits", () => {
     const big = await upload(cookie, packageWith(user, [md5(2)]), { [md5(2)]: 3_001 });
     expect(big.status).toBe(413);
     expect(big.body.error).toContain("the limit for one image file is");
+
+    const alias = md5(2).toUpperCase() + ".jpg";
+    const conflicting = await upload(cookie, packageWith(user, [alias]), {
+      [alias]: 3_001,
+      [md5(2)]: 50
+    });
+    expect(conflicting.status).toBe(413);
+    await http
+      .post("/v1/files/" + alias + ".jpg")
+      .set("Cookie", cookie)
+      .expect(400);
 
     const files = [md5(3), md5(4)];
     const heavy = await upload(cookie, packageWith(user, files), {
@@ -339,7 +353,7 @@ describe("Storage limits", () => {
     }
   );
 
-  it("preserves distinct storage accounting, verification and admin usage across duplicate rows", async () => {
+  it("counts shared media once per user and once across the bucket", async () => {
     const owner = await testUtils.createAndLoginUser(`storage_rows_owner_${Date.now()}`);
     const other = await testUtils.createAndLoginUser(`storage_rows_other_${Date.now()}`);
     const filename = md5(15);
@@ -352,18 +366,17 @@ describe("Storage limits", () => {
         .status
     ).toBe(200);
 
+    const alias = filename.toUpperCase() + ".jpg";
+    const larger = await upload(other.cookie, packageWith(other.user, [alias]), { [alias]: 3_001 });
+    expect(larger.status).toBe(413);
     const original = await fileRepo.findOneByOrFail({ filename });
-    const confirmed = await fileRepo.save(
-      fileRepo.create({
-        filename,
-        path: original.path,
-        source: original.source,
-        created_at: new Date(),
-        size: 1_500,
-        size_verified_at: new Date()
-      })
-    );
+    expect(await fileRepo.countBy({ filename })).toBe(1);
     const repository = container.resolve(StorageRepository);
+    expect(await repository.getUnverifiedFilenames(50, owner.user.id)).toContain(filename);
+    await repository.setDeclaredSizes(new Map([[filename, 1_400]]));
+    await repository.setDeclaredSizes(new Map([[filename, 500]]));
+    expect((await repository.getSizes([filename])).get(filename)).toBe(1_400);
+    await repository.setVerifiedSize(filename, 1_500);
     expect((await repository.getSizes([filename])).get(filename)).toBe(1_500);
     expect(await repository.getUserFiles(owner.user.id)).toEqual([{ filename, size: 1_500 }]);
     expect(await repository.getUserFiles(owner.user.id, ownerUpload.body.id)).toEqual([]);
@@ -372,8 +385,8 @@ describe("Storage limits", () => {
     ]);
 
     await repository.setDeclaredSizes(new Map([[filename, 2_000]]));
-    expect((await fileRepo.findOneByOrFail({ id: confirmed.id })).size).toBe(1_500);
-    expect(await repository.getUnverifiedFilenames(50, owner.user.id)).toContain(filename);
+    expect((await fileRepo.findOneByOrFail({ id: original.id })).size).toBe(1_500);
+    expect(await repository.getUnverifiedFilenames(50, owner.user.id)).toEqual([]);
     await repository.setVerifiedSizes(new Map([[filename, 3_000]]));
     expect(
       (await fileRepo.findBy({ filename })).every(
@@ -433,7 +446,7 @@ describe("Storage limits", () => {
     );
   });
 
-  it("protects every legacy direct file reference across duplicate rows during cleanup", async () => {
+  it("merges legacy aliases and preserves each direct reference and verified size through cleanup", async () => {
     const { user, cookie } = await testUtils.createAndLoginUser(`storage_references_${Date.now()}`);
     const [
       logoFilename,
@@ -464,8 +477,6 @@ describe("Storage limits", () => {
       Object.fromEntries(packageFilenames.map((filename) => [filename, 100]))
     );
     expect(created.status).toBe(200);
-    await dataSource.getRepository(FileUsage).delete({ package: { id: created.body.id } });
-
     const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
     const avatar = await fileRepo.save(
       fileRepo.create({
@@ -478,29 +489,69 @@ describe("Storage limits", () => {
     );
     await userRepo.update(user.id, { avatar });
     const protectedFilenames = [...packageFilenames, avatarFilename];
-    const originals = await fileRepo.findBy({ filename: In(protectedFilenames) });
-    await fileRepo.save(
-      originals.map((file) =>
-        fileRepo.create({
-          filename: file.filename,
-          path: file.path,
-          source: file.source,
-          created_at: old,
-          size: 100
-        })
-      )
-    );
-    await fileRepo.save(
-      [1, 2].map(() =>
-        fileRepo.create({
-          filename: unusedFilename,
-          path: "",
-          source: FileSource.S3,
-          created_at: old,
-          size: 100
-        })
-      )
-    );
+    const runner = dataSource.createQueryRunner();
+    const migration = new CanonicalMediaIdentity_0_34_5_1794418572616();
+    await runner.startTransaction();
+    try {
+      await migration.down(runner);
+      await runner.manager.getRepository(File).insert({
+        filename: "A2B3.old-image",
+        source: FileSource.S3,
+        created_at: old,
+        path: "a/a2/"
+      });
+      const legacy = runner.manager.getRepository(File);
+      // The row with a verified size wins. Every FK pointing at an older row must move.
+      for (const original of [...protectedFilenames, unusedFilename]) {
+        await legacy.insert(
+          [original, `${original.toUpperCase()}.PNG`].map((filename, index) => ({
+            filename,
+            path: "",
+            source: FileSource.S3,
+            created_at: old,
+            size: index ? 75 : 100,
+            size_verified_at: index ? old : null
+          }))
+        );
+      }
+      await migration.up(runner);
+      await runner.commitTransaction();
+    } finally {
+      if (runner.isTransactionActive) {
+        await runner.rollbackTransaction();
+      }
+      await runner.release();
+    }
+    const short = await fileRepo.findOneByOrFail({ filename: "A2B3.old-image" });
+    expect(container.resolve(S3FileUrlBuilder).getUrl(short.filename)).toContain("/a/a2/a2b3");
+    const usages = dataSource.getRepository(FileUsage);
+    const saved = await usages.find({
+      where: { package: { id: created.body.id } },
+      relations: { file: true }
+    });
+    expect(saved.map((row) => row.file.filename).sort()).toEqual(packageFilenames.sort());
+    // Ready packages can still reference legacy hex keys left outside the migration.
+    await packageRepo.update(created.body.id, { upload_status: PackageUploadStatus.READY });
+    await usages.save(usages.create({ file: short, package: { id: created.body.id } }));
+    const state = await http
+      .get(`/v1/packages/${created.body.id}/upload`)
+      .set("Cookie", cookie)
+      .expect(200);
+    expect(state.body.totalFiles).toBe(packageFilenames.length + 1);
+
+    // A missing usage index must not override the direct foreign keys.
+    await usages.delete({ package: { id: created.body.id } });
+    const merged = await fileRepo.findBy({ filename: In(protectedFilenames) });
+    expect(merged).toHaveLength(protectedFilenames.length);
+    expect(merged.every((file) => file.size === 75 && file.size_verified_at !== null)).toBe(true);
+    const reloaded = await http.get(`/v1/packages/${created.body.id}`).expect(200);
+    for (const name of packageFilenames) {
+      expect(JSON.stringify(reloaded.body)).toContain(name);
+    }
+    expect(
+      (await userRepo.findOneOrFail({ where: { id: user.id }, relations: { avatar: true } })).avatar
+        ?.filename
+    ).toBe(avatarFilename);
 
     await fileRepo.save(
       fileRepo.create({
@@ -526,7 +577,7 @@ describe("Storage limits", () => {
       expect(await fileRepo.countBy({ filename: unusedFilename })).toBe(0);
       expect(await fileRepo.countBy({ filename: futureFilename })).toBe(1);
       for (const filename of protectedFilenames) {
-        expect(await fileRepo.countBy({ filename })).toBeGreaterThanOrEqual(2);
+        expect(await fileRepo.countBy({ filename })).toBe(1);
       }
     } finally {
       deleteObjects.mockRestore();
@@ -554,6 +605,67 @@ describe("Storage limits", () => {
       filterUnused.mockRestore();
       deleteObjects.mockRestore();
     }
+  });
+
+  it("only removes untracked bucket objects outside active game snapshots", async () => {
+    const [playing, orphan] = [71, 72].map(md5);
+    const key = container.resolve(PackageStore).getPackageKey("ORPHAN");
+    await container
+      .resolve(RedisRepository)
+      .pipeline()
+      .hset(key, "files", JSON.stringify([playing.toUpperCase() + ".PNG"]))
+      .exec();
+    const storage = container.resolve(S3ObjectStorage);
+    const deleteObjects = jest.spyOn(storage, "deleteObjects").mockResolvedValue({ errors: [] });
+    jest.spyOn(storage, "listObjectsInBatches").mockImplementation(async function* () {
+      yield [
+        { filename: playing, key: "a/aa/" + playing, size: 30 },
+        { filename: orphan, key: "a/aa/" + orphan, size: 50 },
+        { filename: orphan, key: "backups/" + orphan, size: 10 }
+      ];
+    });
+    await container.resolve(CronJobFactory).createS3FilesCleanupJob().execute();
+    expect(deleteObjects).toHaveBeenCalledTimes(1);
+    expect(deleteObjects).toHaveBeenCalledWith("test-bucket", ["a/aa/" + orphan]);
+  });
+
+  it("shares one digest across packages, upload links, cleanup and quota accounting", async () => {
+    const storage = container.resolve(S3ObjectStorage);
+    jest.spyOn(storage, "headObject").mockResolvedValue(null);
+    const deleted = jest.spyOn(storage, "deleteObjects").mockResolvedValue({ errors: [] });
+    const owner = await testUtils.createAndLoginUser(`digest_owner_${Date.now()}`);
+    const other = await testUtils.createAndLoginUser(`digest_other_${Date.now()}`);
+    const filename = md5(70);
+    const alias = `${filename.toUpperCase()}.PNG`;
+    const first = await upload(owner.cookie, packageWith(owner.user, [filename]), {
+      [filename]: 100
+    });
+    expect(first.status).toBe(200);
+    const content = packageWith(other.user, [alias, filename]);
+    const picture = { md5: alias, type: PackageFileType.IMAGE };
+    content.logo = { file: picture };
+    const theme = content.rounds[0].themes[0];
+    theme.questions[0].answerFiles = [{ order: 0, displayTime: null, file: picture }];
+    theme.questions.find((question) => question.answers?.length)!.answers![0].file = picture;
+    const second = await upload(other.cookie, content, { [alias]: 100 });
+    expect(second.status).toBe(200);
+    expect(Object.keys(second.body.uploadLinks)).toEqual([filename]);
+    const saved = await http.get(`/v1/packages/${second.body.id}`);
+    expect(saved.status).toBe(200);
+    expect(JSON.stringify(saved.body)).not.toContain(alias);
+    expect(await fileRepo.count()).toBe(1);
+    const quota = container.resolve(StorageRepository);
+    expect(await quota.getUserFiles(other.user.id)).toEqual([{ filename, size: 100 }]);
+
+    await http.delete(`/v1/packages/${second.body.id}`).set("Cookie", other.cookie).expect(200);
+    await http.post(`/v1/files/${filename.toUpperCase()}`).set("Cookie", other.cookie).expect(200);
+    expect(await fileRepo.count()).toBe(1);
+    await fileRepo.update({ filename }, { created_at: new Date(0) });
+    await container.resolve(StorageCleanupService).removeAllUnused();
+    expect(deleted).not.toHaveBeenCalled();
+    expect(await fileRepo.countBy({ filename })).toBe(1);
+    await http.delete(`/v1/packages/${first.body.id}`).set("Cookie", owner.cookie).expect(200);
+    expect(deleted).toHaveBeenCalledWith("test-bucket", [`a/aa/${filename}`]);
   });
 
   it("deletes media an edit drops, but keeps media another package still uses", async () => {
@@ -614,14 +726,40 @@ describe("Storage limits", () => {
       expect(loaded.status).toBe(200);
       const packageStore = container.resolve(PackageStore);
       for (const gameId of ["EDIT", "SECOND"]) {
+        // Older game snapshots may have stored uppercase filenames with extensions.
+        const snapshot = JSON.parse(
+          JSON.stringify(loaded.body, (key, value) =>
+            key === "md5" ? `${String(value).toUpperCase()}.png` : value
+          )
+        );
+        if (legacy) {
+          snapshot.logo.file.md5 = "A2B3.old-image";
+        }
         await packageStore.storePackage(gameId, {
-          ...loaded.body,
+          ...snapshot,
           uploadStatus: PackageUploadStatus.READY
         });
-        if (legacy) {
+        if (!legacy) {
           await container
             .resolve(RedisRepository)
             .pipeline()
+            .hset(
+              packageStore.getPackageKey(gameId),
+              "files",
+              JSON.stringify(filenames.map((name) => `${name.toUpperCase()}.old-image`))
+            )
+            .exec();
+        } else {
+          await container
+            .resolve(RedisRepository)
+            .pipeline()
+            .hset(
+              packageStore.getPackageKey(gameId),
+              "meta",
+              JSON.stringify({
+                logo: { file: { md5: filenames[1].toUpperCase() + ".old_image" } }
+              })
+            )
             .hdel(packageStore.getPackageKey(gameId), "files")
             .exec();
         }

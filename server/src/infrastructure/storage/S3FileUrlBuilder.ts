@@ -15,7 +15,7 @@ export class S3FileUrlBuilder implements IFileUrlBuilder {
   }
 
   public getUrl(filename: string): string {
-    const filePath = StorageUtils.parseFilePath(filename);
+    const filePath = StorageUtils.storedFilePath(filename);
 
     if (this.s3Context.useSubDomainBucketFormat) {
       const baseUrl = this.s3Context.urlPrefix.endsWith("/")

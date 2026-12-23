@@ -22,7 +22,7 @@ import {
 import { StorageLimit } from "infrastructure/database/models/StorageLimit";
 import { StorageRepository } from "infrastructure/database/repositories/StorageRepository";
 import { StorageUtils } from "infrastructure/utils/StorageUtils";
-import { ValueUtils } from "domain/utils/ValueUtils";
+import { mediaDigest } from "domain/utils/mediaDigest";
 import { Environment } from "shared/config/Environment";
 import { type ILogger } from "shared/logging/ILogger";
 import { LogPrefix } from "shared/logging/LogPrefix";
@@ -147,25 +147,30 @@ export class StorageQuotaService {
     }
 
     const filenames = [...fileKinds.keys()];
-    const knownSizes = await this.storageRepository.getSizes(filenames);
+    const knownSizes = await this.storageRepository.getSizeRecords(filenames);
     const sizes = new Map<string, number>();
 
+    const declared = new Map<string, number>();
+    for (const [name, bytes] of Object.entries(declaredFileSizes ?? {})) {
+      const digest = mediaDigest(name);
+      declared.set(digest, Math.max(declared.get(digest) ?? 0, bytes));
+    }
+    const unverifiedFileSizes = new Map<string, number>();
     for (const filename of filenames) {
-      const rawFilename = ValueUtils.getRawFilename(filename);
-      const size =
-        knownSizes.get(filename) ??
-        declaredFileSizes?.[rawFilename] ??
-        declaredFileSizes?.[filename];
-      if (typeof size === "number" && Number.isFinite(size) && size >= 0) {
-        sizes.set(filename, size);
+      const known = knownSizes.get(filename);
+      const incoming = declared.get(filename);
+      if (known?.verified || incoming === undefined) {
+        if (known) {
+          sizes.set(filename, known.size);
+        }
+        continue;
+      }
+      const size = Math.max(known?.size ?? 0, incoming);
+      sizes.set(filename, size);
+      if (!known || size > known.size) {
+        unverifiedFileSizes.set(filename, size);
       }
     }
-
-    const unverifiedFileSizes = new Map(
-      [...sizes].filter(
-        ([filename]) => !knownSizes.has(filename) && declaredFileSizes !== undefined
-      )
-    );
 
     await this.assertSizesFit(user, fileKinds, sizes, replacePackageId);
 
@@ -300,10 +305,11 @@ export class StorageQuotaService {
       return;
     }
 
-    const storedFilenames = await this.storageRepository.getKnownFilenames(filenames);
-    const incoming = filenames
-      .filter((filename) => !storedFilenames.has(filename))
-      .reduce((total, filename) => total + (sizes.get(filename) ?? 0), 0);
+    const counted = await this.storageRepository.getSizes(filenames);
+    let incoming = 0;
+    for (const [name, size] of sizes) {
+      incoming += Math.max(0, size - (counted.get(name) ?? 0));
+    }
     const { usedBytes } = await this.storageRepository.getBucketUsage();
     if (usedBytes + incoming > quota * BUCKET_HARD_SHARE) {
       this.logger.warn("Upload refused: storage bucket is full", {

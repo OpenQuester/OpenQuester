@@ -1,4 +1,5 @@
 import Joi from "joi";
+import { mediaFilename } from "presentation/schemes/file/fileSchemes";
 
 import {
   USER_NAME_MAX_CHARS,
@@ -74,7 +75,7 @@ export const userUpdateScheme = () =>
     email: Joi.string().email().allow(null),
     username: usernameScheme.allow(null),
     name: nameScheme.allow(null),
-    avatar: Joi.string().allow(null),
+    avatar: mediaFilename.allow(null),
     birthday: Joi.alternatives().try(Joi.date(), Joi.string()).allow(null)
   });
 

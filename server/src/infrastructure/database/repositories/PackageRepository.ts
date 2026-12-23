@@ -15,7 +15,8 @@ import { PackageSearchOpts } from "domain/types/pagination/package/PackageSearch
 import { PaginatedResult } from "domain/types/pagination/PaginatedResult";
 import { SelectOptions } from "domain/types/SelectOptions";
 import { Database } from "infrastructure/database/Database";
-import { File } from "infrastructure/database/models/File";
+import { PackageMediaLogic } from "domain/logic/package/PackageMediaLogic";
+import { mediaDigest } from "domain/utils/mediaDigest";
 import { FileUsage } from "infrastructure/database/models/FileUsage";
 import { Package } from "infrastructure/database/models/package/Package";
 import { PackageAnswerFile } from "infrastructure/database/models/package/PackageAnswerFile";
@@ -173,8 +174,14 @@ export class PackageRepository {
     pack: Package;
     files: FileDTO[];
   }> {
-    /** Files used for file upload links generating later */
-    const files: FileDTO[] = [];
+    // Allocate each object once, even if a package displays it in many places.
+    const digests = [...PackageMediaLogic.collectFiles(packageData).keys()].sort();
+    const files = digests.map((filename) => ({
+      filename,
+      source: FileSource.S3,
+      created_at: new Date(),
+      path: StorageUtils.getFilePath(filename)
+    }));
 
     return this.db.dataSource.transaction(async (transaction) => {
       let existing: Package | null = null;
@@ -219,22 +226,9 @@ export class PackageRepository {
         await transaction.save(newTags);
       }
 
-      // Save logo info to DB before creating package
-      let logoFile: File | null = null;
-      if (packageData.logo?.file.md5) {
-        logoFile = await this.fileRepository.getFileByFilename(packageData.logo.file.md5);
-        if (!logoFile) {
-          logoFile = new File();
-          logoFile.import({
-            filename: packageData.logo.file.md5,
-            source: FileSource.S3,
-            created_at: new Date(),
-            path: StorageUtils.getFilePath(packageData.logo.file.md5)
-          });
-          await transaction.save(logoFile);
-          files.push(logoFile);
-        }
-      }
+      const media = await this.fileRepository.ensureFiles(files, transaction);
+      const fileFor = (name: string) => media.get(mediaDigest(name))!;
+      const logoFile = packageData.logo ? fileFor(packageData.logo.file.md5) : null;
 
       // Create, import and save package
       const pack = existing ?? new Package();
@@ -263,16 +257,9 @@ export class PackageRepository {
       if (sourceHash !== undefined) pack.source_hash = sourceHash;
       await transaction.save(pack);
 
-      // Create file usage for logo if it exists (for both new and existing files)
-      if (logoFile) {
-        const logoUsage = new FileUsage();
-        logoUsage.import({
-          file: logoFile,
-          user: undefined,
-          package: pack
-        });
-        await transaction.save(logoUsage);
-      }
+      const fileUsagesToSave = [...media.values()].map((file) =>
+        transaction.create(FileUsage, { file, package: pack })
+      );
 
       // Arrays for bulk upload
       const roundsToSave: PackageRound[] = [];
@@ -280,8 +267,6 @@ export class PackageRepository {
       const questionsToSave: PackageQuestion[] = [];
       const questionFilesToSave: PackageQuestionFile[] = [];
       const answerFilesToSave: PackageAnswerFile[] = [];
-      const filesToSave: File[] = [];
-      const fileUsagesToSave: FileUsage[] = [];
       const answersToSave: PackageQuestionChoiceAnswer[] = [];
 
       // Orders map for checking duplicates
@@ -422,17 +407,9 @@ export class PackageRepository {
                 });
               }
 
-              const fileEntity = new File();
-              fileEntity.import({
-                filename: questionFileData.file.md5,
-                source: FileSource.S3,
-                created_at: new Date(),
-                path: StorageUtils.getFilePath(questionFileData.file.md5)
-              });
-
               const questionFile = new PackageQuestionFile();
               questionFile.import({
-                file: fileEntity,
+                file: fileFor(questionFileData.file.md5),
                 order: questionFileData.order,
                 type: questionFileData.file.type,
                 display_time: questionFileData.displayTime,
@@ -442,18 +419,7 @@ export class PackageRepository {
               });
               orders.add(questionFileData.order);
 
-              filesToSave.push(fileEntity);
               questionFilesToSave.push(questionFile);
-
-              const fileUsage = new FileUsage();
-              fileUsage.import({
-                file: fileEntity,
-                user: undefined,
-                package: pack
-              });
-              fileUsagesToSave.push(fileUsage);
-
-              files.push(fileEntity.toDTO());
             }
 
             ordersMap.set("questionFiles", new Set());
@@ -473,17 +439,9 @@ export class PackageRepository {
                 });
               }
 
-              const fileEntity = new File();
-              fileEntity.import({
-                filename: answerFileData.file.md5,
-                source: FileSource.S3,
-                created_at: new Date(),
-                path: StorageUtils.getFilePath(answerFileData.file.md5)
-              });
-
               const answerFile = new PackageAnswerFile();
               answerFile.import({
-                file: fileEntity,
+                file: fileFor(answerFileData.file.md5),
                 order: answerFileData.order,
                 type: answerFileData.file.type,
                 display_time: answerFileData.displayTime,
@@ -493,18 +451,7 @@ export class PackageRepository {
               });
               orders.add(answerFileData.order);
 
-              filesToSave.push(fileEntity);
               answerFilesToSave.push(answerFile);
-
-              const fileUsage = new FileUsage();
-              fileUsage.import({
-                file: fileEntity,
-                user: undefined,
-                package: pack
-              });
-              fileUsagesToSave.push(fileUsage);
-
-              files.push(fileEntity.toDTO());
             }
 
             ordersMap.set("answerFiles", new Set());
@@ -525,29 +472,7 @@ export class PackageRepository {
               }
 
               const answer = new PackageQuestionChoiceAnswer();
-              let file = null;
-              if (answerData.file) {
-                const fileEntity = new File();
-                fileEntity.import({
-                  filename: answerData.file.md5,
-                  source: FileSource.S3,
-                  created_at: new Date(),
-                  path: StorageUtils.getFilePath(answerData.file.md5)
-                });
-                file = fileEntity;
-                filesToSave.push(file);
-
-                const fileUsage = new FileUsage();
-                fileUsage.import({
-                  file,
-                  user: undefined,
-                  package: pack
-                });
-                fileUsagesToSave.push(fileUsage);
-
-                files.push(file.toDTO());
-              }
-
+              const file = answerData.file ? fileFor(answerData.file.md5) : null;
               const type = answerData.file?.type;
               answer.import({
                 question: question,
@@ -575,7 +500,6 @@ export class PackageRepository {
         ...roundsToSave,
         ...themesToSave,
         ...questionsToSave,
-        ...filesToSave,
         ...questionFilesToSave,
         ...answerFilesToSave,
         ...fileUsagesToSave,

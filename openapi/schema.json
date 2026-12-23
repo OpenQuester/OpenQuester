@@ -141,10 +141,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "examples": [
-                "some_filename.jpg"
-              ]
+              "$ref": "#/components/schemas/MediaFilename"
             }
           }
         ],
@@ -182,10 +179,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "examples": [
-                "some_filename.jpg"
-              ]
+              "$ref": "#/components/schemas/MediaFilename"
             }
           }
         ],
@@ -238,10 +232,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "examples": [
-                "some_filename.jpg"
-              ]
+              "$ref": "#/components/schemas/MediaFilename"
             }
           }
         ],
@@ -282,10 +273,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "examples": [
-                "74ae4b7771e8661ba7599debaeff5110"
-              ]
+              "$ref": "#/components/schemas/MediaFilename"
             }
           }
         ],
@@ -3603,7 +3591,7 @@
             "type": "object",
             "description": "Bytes of each media file, keyed by MD5. Checked against the uploader's storage limits before any upload link is issued; files already stored use their recorded size.",
             "propertyNames": {
-              "pattern": "^[a-fA-F0-9]{32}(\\.[A-Za-z0-9]+)?$"
+              "$ref": "#/components/schemas/MediaFilename"
             },
             "additionalProperties": {
               "type": "integer",
@@ -3917,12 +3905,9 @@
             ]
           },
           "avatar": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "examples": [
-              "filename_of_file_in_bucket"
+            "oneOf": [
+              { "$ref": "#/components/schemas/MediaFilename" },
+              { "type": "null" }
             ]
           }
         }
@@ -5353,7 +5338,7 @@
             "text": "Option 3 with image",
             "file": {
               "id": 227,
-              "md5": "f99d8c12300b204as800998ecf90777",
+              "md5": "d41d8cd98f00b204e9800998ecf8427e",
               "type": "image",
               "link": "https://example.com/file123"
             }
@@ -5389,15 +5374,19 @@
           "any"
         ]
       },
+      "MediaFilename": {
+        "type": "string",
+        "description": "MD5 digest. Input accepts mixed case and a single optional extension. Stored names and upload link keys use lowercase hex without an extension.",
+        "pattern": "^[a-fA-F0-9]{32}([.][A-Za-z0-9]+)?$",
+        "examples": [
+          "d41d8cd98f00b204e9800998ecf8427e"
+        ]
+      },
       "FileInput": {
         "type": "object",
         "properties": {
           "md5": {
-            "type": "string",
-            "description": "MD5 hash of the file",
-            "examples": [
-              "d41d8cd98f00b204e9800998ecf8427e"
-            ]
+            "$ref": "#/components/schemas/MediaFilename"
           },
           "type": {
             "$ref": "#/components/schemas/PackageFileType"
@@ -5422,11 +5411,7 @@
             ]
           },
           "md5": {
-            "type": "string",
-            "description": "MD5 hash of the file",
-            "examples": [
-              "d41d8cd98f00b204e9800998ecf8427e"
-            ]
+            "$ref": "#/components/schemas/MediaFilename"
           },
           "type": {
             "$ref": "#/components/schemas/PackageFileType"
