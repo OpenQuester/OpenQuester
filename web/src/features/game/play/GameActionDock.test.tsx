@@ -427,6 +427,36 @@ describe("Dock", () => {
     expect(screen.getByRole("textbox")).toHaveValue("");
   });
 
+  it("keeps the draft disabled until the server resume time reaches the client", () => {
+    vi.useFakeTimers();
+    try {
+      const s = showing({ questionState: "answering", answeringPlayer: ALICE });
+      renderDock(s, ALICE);
+      const input = screen.getByRole("textbox");
+      fireEvent.change(input, { target: { value: "still answering" } });
+      act(() =>
+        useGameStore.setState({ session: { ...s, state: { ...s.state, isPaused: true } } }),
+      );
+      const resumedTimer = {
+        ...timer(),
+        elapsedMs: 500,
+        resumedAt: new Date(Date.now() + 50).toISOString(),
+      };
+      act(() =>
+        useGameStore.setState({ session: { ...s, state: { ...s.state, timer: resumedTimer } } }),
+      );
+      expect(screen.getByRole("textbox")).toBe(input);
+      expect(input).toBeDisabled();
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(screen.getByRole("textbox")).toHaveValue("still answering");
+      expect(input).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("gives an eligible player the buzzer and sends the buzz", async () => {
     const emit = renderDock(showing(), ALICE);
     expect(screen.getByTestId("dock-phase")).toHaveTextContent("Ready to buzz");
