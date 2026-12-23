@@ -93,6 +93,12 @@ function QuestionOpening({ presentation: p }: { presentation: QuestionPresentati
       return;
     }
     const fadeAt = opening.timer.durationMs - QUESTION_PICK_TIMING.fadeOut;
+    const boundaries = [
+      QUESTION_PICK_TIMING.fadeIn,
+      QUESTION_PICK_INTRO,
+      ...(opening.mediaReady ? [fadeAt, opening.timer.durationMs] : []),
+    ];
+    let timeout: number | undefined;
     const sync = () => {
       const elapsed = timerElapsed(opening.timer, paused);
       const at = performance.now();
@@ -104,19 +110,13 @@ function QuestionOpening({ presentation: p }: { presentation: QuestionPresentati
         complete: !paused && opening.mediaReady && elapsed >= opening.timer.durationMs,
         ...(elapsed >= QUESTION_PICK_TIMING.fadeIn ? { previousSession: null } : {}),
       });
+      if (paused) return;
+      // The server clock has fractional milliseconds. Recheck the same boundary if woken early.
+      const next = boundaries.find((at) => at > elapsed);
+      if (next != null) timeout = window.setTimeout(sync, Math.ceil(next - elapsed));
     };
     sync();
-    if (paused) return;
-    const elapsed = timerElapsed(opening.timer, false);
-    const boundaries = [
-      QUESTION_PICK_TIMING.fadeIn,
-      QUESTION_PICK_INTRO,
-      ...(opening.mediaReady ? [fadeAt, opening.timer.durationMs] : []),
-    ];
-    const timers = boundaries
-      .filter((at) => at > elapsed)
-      .map((at) => window.setTimeout(sync, at - elapsed));
-    return () => timers.forEach(window.clearTimeout);
+    return () => window.clearTimeout(timeout);
   }, [id, opening, paused, p.serverDriven, store]);
 
   useLayoutEffect(() => {
