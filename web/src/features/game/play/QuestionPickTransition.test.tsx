@@ -3,6 +3,7 @@ import { act, cleanup, render, renderHook, screen } from "@testing-library/react
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ALICE, choosing, question, snapshot, timer } from "@/game/fixtures";
 import { createGameStore } from "@/game/store";
+import * as clock from "@/lib/clock";
 import { GameContext } from "../GameContext";
 import { QuestionPickTransition } from "./QuestionPickTransition";
 import { usePointImageReady } from "./question/useQuestionStage";
@@ -239,6 +240,19 @@ it("follows the server's 1550ms opening while readiness alone keeps the media ph
     }),
   );
   expect(store.getState().session?.state.questionState).toBe("showing");
+});
+
+it("shows the waiting hint at the first whole tick after a fractional deadline", () => {
+  const now = vi.spyOn(clock, "serverNow").mockImplementation(() => Date.now() + 0.5);
+  try {
+    mount(false, false);
+    act(() => vi.advanceTimersByTime(1249));
+    expect(screen.queryByTestId("question-pick-waiting")).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.getByTestId("question-pick-waiting")).toBeVisible();
+  } finally {
+    now.mockRestore();
+  }
 });
 
 it("waits for slow readiness, then uses the server's final 300ms fade", () => {

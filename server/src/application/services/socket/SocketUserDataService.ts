@@ -30,7 +30,7 @@ export class SocketUserDataService {
 
   public async set(
     socketId: string,
-    data: { userId: number; language: string; mutedUntil?: string | Date | null }
+    data: { userId: number; sessionVersion?: number; language: string; mutedUntil?: string | Date | null }
   ) {
     return this.socketUserDataRepository.set(socketId, data);
   }
@@ -39,8 +39,12 @@ export class SocketUserDataService {
     return this.socketUserDataRepository.update(socketId, data);
   }
 
-  public async remove(socketId: string) {
-    return this.socketUserDataRepository.remove(socketId);
+  public async clearGameForUser(userId: number, gameId: string): Promise<string | null> {
+    return this.socketUserDataRepository.clearGameForUser(userId, gameId);
+  }
+
+  public async revoke(userId: number, expectedSocketId?: string) {
+    return this.socketUserDataRepository.revoke(userId, expectedSocketId);
   }
 
   public async clearAllSocketSessionsAfterSingleInstanceRestart(): Promise<SingleInstanceSocketSessionCleanupResult> {

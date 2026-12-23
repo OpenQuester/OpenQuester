@@ -3,7 +3,6 @@ import { inject, singleton } from "tsyringe";
 import { GameActionExecutor } from "application/executors/GameActionExecutor";
 import { type RealtimeGateway } from "application/ports/realtime/RealtimeGateway";
 import { FileUsageService } from "application/services/file/FileUsageService";
-import { GamePipelineService } from "application/services/pipeline/GamePipelineService";
 import { SocketUserDataService } from "application/services/socket/SocketUserDataService";
 import { UserNotificationRoomService } from "application/services/socket/UserNotificationRoomService";
 import { UserSessionService } from "application/services/user/UserSessionService";
@@ -41,7 +40,6 @@ export class UserService {
     private readonly fileUsageService: FileUsageService,
     private readonly userNotificationRoomService: UserNotificationRoomService,
     private readonly userSessionService: UserSessionService,
-    private readonly gamePipelineService: GamePipelineService,
     private readonly socketUserDataService: SocketUserDataService,
     private readonly actionExecutor: GameActionExecutor,
     private readonly fileUrlBuilder: S3FileUrlBuilder,
@@ -164,7 +162,7 @@ export class UserService {
   }
 
   public async getActiveMutedUntil(userId: userId): Promise<string | null> {
-    const mutedUntil = await this.userRepository.getMutedUntilUncached(userId);
+    const mutedUntil = await this.userRepository.getMutedUntil(userId);
 
     return this.toActiveMutedUntil(mutedUntil);
   }
@@ -236,14 +234,14 @@ export class UserService {
    */
   public async delete(userId: userId) {
     const result = await this._performDelete(userId);
-    await this._forceLeaveAllGames(userId);
+    await this.revokeSocket(userId, "moderation");
 
     return result;
   }
 
   public async ban(userId: userId) {
     await this.userRepository.ban(userId);
-    await this._forceLeaveAllGames(userId);
+    await this.revokeSocket(userId, "moderation");
   }
 
   public async unban(userId: userId) {
@@ -265,6 +263,10 @@ export class UserService {
   }
 
   // --- Public methods --- //
+
+  public async requireCurrentSession(id: number, version: number): Promise<void> {
+    return this.userSessionService.requireCurrentSession(id, version);
+  }
 
   public async getUserBySession(
     sessionUserId: number | undefined,
@@ -337,7 +339,7 @@ export class UserService {
 
     // save(), not update(): update() writes columns only and drops the
     // many-to-many permission links
-    await this.userRepository.save(user);
+    await this.userRepository.savePermissions(user);
 
     this.logger.audit("User permissions updated", {
       prefix: LogPrefix.USER,
@@ -371,40 +373,28 @@ export class UserService {
     return permissions;
   }
 
-  private async _forceLeaveAllGames(userId: number): Promise<void> {
-    const socketId = await this.socketUserDataService.findSocketIdByUserId(userId);
-
-    if (!socketId) {
+  public async revokeSocket(userId: number, reason: "replacement" | "moderation"): Promise<void> {
+    const binding = await this.socketUserDataService.revoke(userId);
+    if (!binding) {
       return;
     }
 
-    const sessionAndGame = await this.gamePipelineService.fetchSessionAndGame(socketId);
-
-    if (!sessionAndGame) {
-      // User is connected but not in any game — just disconnect
-      this.realtimeGateway.disconnectSocket(socketId);
-
-      return;
+    // Revoke before requesting the disconnect. A replica may receive it late,
+    // and a queued leave must never recreate an authenticated socket.
+    const { socketId } = binding;
+    this.realtimeGateway.disconnectSocket(socketId, userId);
+    if (binding.gameId) {
+      const action: GameAction = {
+        id: ValueUtils.generateUUID(),
+        type: reason === "replacement" ? GameActionType.DISCONNECT : GameActionType.LEAVE,
+        gameId: binding.gameId,
+        playerId: userId,
+        socketId,
+        timestamp: new Date(),
+        payload: {}
+      };
+      await this.actionExecutor.submitAction(action);
     }
-
-    const { game } = sessionAndGame;
-
-    // Dispatch leave through the action executor for proper Redis locking
-    // and unified leave logic (game state cleanup, broadcasts, stats)
-    const action: GameAction = {
-      id: ValueUtils.generateUUID(),
-      type: GameActionType.LEAVE,
-      gameId: game.id,
-      playerId: userId,
-      socketId: socketId,
-      timestamp: new Date(),
-      payload: {}
-    };
-
-    await this.actionExecutor.submitAction(action);
-
-    // Force disconnect across all instances via Redis adapter
-    this.realtimeGateway.disconnectSocket(socketId);
   }
 
   private toActiveMutedUntil(mutedUntil: Date | null): string | null {

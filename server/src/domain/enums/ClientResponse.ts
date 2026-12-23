@@ -27,6 +27,7 @@ export enum ClientResponse {
 
   // Validation
   VALIDATION_ERROR = "validation_error",
+  TOO_MANY_REQUESTS = "too_many_requests",
   BAD_USER_ID = "bad_user_id",
   BAD_ID_PROVIDED = "bad_id_provided",
   NO_AVATAR = "no_avatar",

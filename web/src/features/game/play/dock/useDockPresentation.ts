@@ -39,7 +39,8 @@ export function useDockPresentation() {
   const phase = phaseOf(session);
   const s = session.state;
   const paused = s.isPaused;
-  const opening = questionOpening(presentation) || (!paused && timerStartDelay(s.timer) > 0);
+  const picking = questionOpening(presentation);
+  const opening = picking || (!paused && timerStartDelay(s.timer) > 0);
   // While media loads there is no countdown to show: the question timer only
   // is scheduled once the server confirms preparation.
   const { left, fraction } = useCountdown(
@@ -52,7 +53,11 @@ export function useDockPresentation() {
         ...currentModel,
         status: t("questionOpening.opening"),
         statusPlayer: undefined,
-        action: { kind: "info", text: t("reasons.question_opening") },
+        // Keep drafts mounted while the disabled fieldset waits for the resume timestamp.
+        action:
+          !picking && s.timer?.resumedAt
+            ? currentModel.action
+            : { kind: "info", text: t("reasons.question_opening") },
       }
     : currentModel;
   const offline = connection !== "connected";

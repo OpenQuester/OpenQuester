@@ -1225,7 +1225,7 @@ export interface paths {
         put?: never;
         /**
          * Authorize socket.io connection
-         * @description Associates the authenticated HTTP session with a Socket.IO socket id. Call this after the Socket.IO connection is established and before emitting game events on the /games namespace.
+         * @description Bind the authenticated HTTP session to a live /games socket using its single-use auth-challenge acknowledgement. Wait for success before sending game events. Repeat after reconnecting.
          */
         post: {
             parameters: {
@@ -1240,12 +1240,20 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description User logged in successfully */
+                /** @description Socket authorized */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            /**
+                             * Format: int64
+                             * @description Server epoch milliseconds at response time for game timer synchronization.
+                             */
+                            serverTimeMs: number;
+                        };
+                    };
                 };
                 /** @description Socket authentication error */
                 400: {
@@ -4440,6 +4448,8 @@ export interface components {
         InputSocketIOAuth: {
             /** @example Q04nceF-7noEw52hAAAD */
             socketId: string;
+            /** @description Single-use result of auth-challenge on this connection. Expires after 30 seconds. */
+            challenge: string;
         };
         /** @enum {string} */
         PlayerRole: "showman" | "player" | "spectator";
@@ -4823,7 +4833,7 @@ export interface components {
          * @example error
          * @enum {string}
          */
-        SocketIOEvents: "error" | "disconnect" | "connection" | "games" | "chat-message" | "notifications";
+        SocketIOEvents: "error" | "disconnect" | "connection" | "auth-challenge" | "games" | "chat-message" | "notifications";
         /**
          * @example user-change
          * @enum {string}

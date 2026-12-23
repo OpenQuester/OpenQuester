@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { inject, singleton } from "tsyringe";
 import { QuestionScriptService } from "application/services/question/QuestionScriptService";
 
@@ -12,11 +13,15 @@ import {
   type PipelineReadResult
 } from "application/services/pipeline/GamePipelineService";
 import { SocketActionHooks } from "application/services/socket/SocketActionHooks";
-import { GAME_TTL_IN_SECONDS } from "domain/constants/game";
+import { SocketUserDataService } from "application/services/socket/SocketUserDataService";
+import { UserSessionService } from "application/services/user/UserSessionService";
+import { ACTION_QUEUE_LIMITS, GAME_TTL_IN_SECONDS } from "domain/constants/game";
+import { SECOND_MS } from "domain/constants/time";
 import { gameKey, lockKey, queueKey, timerKey } from "domain/constants/redisKeys";
 import { type Game } from "domain/entities/game/Game";
 import { ClientResponse } from "domain/enums/ClientResponse";
 import { DataMutationType } from "domain/enums/DataMutationType";
+import { GameActionType } from "domain/enums/GameActionType";
 import { HttpStatus } from "domain/enums/HttpStatus";
 import { ClientError } from "domain/errors/ClientError";
 import { ErrorController } from "domain/errors/ErrorController";
@@ -39,6 +44,15 @@ import {
 } from "application/services/lock/GameActionLockService";
 import { GameActionQueueService } from "application/services/queue/GameActionQueueService";
 import { asUserId } from "domain/types/ids";
+
+const timerExpirations = new Set<GameActionType>([
+  GameActionType.TIMER_MEDIA_DOWNLOAD_EXPIRED,
+  GameActionType.TIMER_QUESTION_SHOWING_EXPIRED,
+  GameActionType.TIMER_QUESTION_ANSWERING_EXPIRED,
+  GameActionType.TIMER_THEME_ELIMINATION_EXPIRED,
+  GameActionType.TIMER_BIDDING_EXPIRED,
+  GameActionType.TIMER_FINAL_ANSWERING_EXPIRED
+]);
 
 type DrainedActionResult =
   | {
@@ -80,6 +94,8 @@ export class GameActionExecutor {
     private readonly mutationProcessor: DataMutationProcessor,
     private readonly pipelineService: GamePipelineService,
     private readonly socketActionHooks: SocketActionHooks,
+    private readonly socketUsers: SocketUserDataService,
+    private readonly accounts: UserSessionService,
     private readonly questionScriptService: QuestionScriptService,
     @inject(DI_TOKENS.Logger) private readonly logger: ILogger
   ) {
@@ -112,7 +128,7 @@ export class GameActionExecutor {
       return { success: false, error };
     }
 
-    const queueResult = await this.queueService.queueActionAndTryStartProcessor(action);
+    const queueResult = await this.admitAction(action);
 
     this.logger.debug(`Action submitted`, {
       prefix: LogPrefix.ACTION,
@@ -139,6 +155,41 @@ export class GameActionExecutor {
     }
 
     return result;
+  }
+
+  private async admitAction(action: GameAction) {
+    const retryAdmission =
+      timerExpirations.has(action.type) ||
+      action.type === GameActionType.DISCONNECT ||
+      (action.type === GameActionType.LEAVE && !action.userData);
+    const deadline = Date.now() + ACTION_QUEUE_LIMITS.ttlSeconds * SECOND_MS;
+    let retryMs = 100;
+
+    // Only retry a known rejection. Once appended, even a failed drain must
+    // never cause the same action to be submitted again.
+    for (;;) {
+      let admission;
+      try {
+        admission = await this.queueService.queueActionAndTryStartProcessor(action);
+      } catch (error) {
+        const busy = error instanceof ClientError && error.code === HttpStatus.TOO_MANY_REQUESTS;
+        if (!retryAdmission || !busy || Date.now() >= deadline) {
+          throw error;
+        }
+        await delay(retryMs);
+        retryMs = Math.min(retryMs * 2, SECOND_MS);
+        continue;
+      }
+
+      if (!admission.drainOnly) {
+        return admission;
+      }
+
+      await this.drainQueue(action.gameId, admission.lockToken);
+      if (!retryAdmission || Date.now() >= deadline) {
+        throw new ClientError(ClientResponse.TOO_MANY_REQUESTS, HttpStatus.TOO_MANY_REQUESTS);
+      }
+    }
   }
 
   /**
@@ -285,6 +336,31 @@ export class GameActionExecutor {
     const { action } = ctx;
 
     try {
+      // Only socket-originated commands carry a session snapshot. A ban or a
+      // replacement can revoke that snapshot while a command waits for the lock.
+      if (action.userData) {
+        // DISCONNECT is transport cleanup. It must release the old seat even
+        // if the account is no longer allowed to submit player commands.
+        const [boundSocket] = await Promise.all([
+          this.socketUsers.findSocketIdByUserId(action.playerId),
+          action.type === GameActionType.DISCONNECT
+            ? undefined
+            : this.accounts.requireCurrentSession(action.playerId, action.userData.sessionVersion ?? 0)
+        ]);
+        if (boundSocket !== action.socketId) {
+          throw new ClientError(ClientResponse.SOCKET_USER_NOT_AUTHENTICATED);
+        }
+      } else if (action.type === GameActionType.LEAVE || action.type === GameActionType.DISCONNECT) {
+        // Internal cleanup can reach the queue after a replacement has rejoined.
+        const boundSocket = await this.socketUsers.findSocketIdByUserId(action.playerId);
+        if (boundSocket) {
+          const session = await this.socketUsers.getSocketData(boundSocket);
+          if (session?.gameId === action.gameId) {
+            return { success: true, mutations: [] };
+          }
+        }
+      }
+
       const previousFinalPhase = ctx.game.gameState.finalRoundData?.phase;
       const scriptedResult = ctx.lockToken ? await this.questionScriptService.execute(ctx) : undefined;
       let result = scriptedResult ?? (await handler.execute(ctx));

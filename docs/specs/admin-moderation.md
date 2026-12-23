@@ -18,6 +18,24 @@ deleting files, permissions, server health and logs. An admin picks a role in th
 applies the preset) and can then tick any permission on or off for that person
 (`PUT /v1/admin/api/users/{id}/permissions`, `GET /v1/admin/api/roles`).
 
+Session and permission checks read committed account state from PostgreSQL.
+After a revocation or ban commits, a later check sees the change even if an
+older read fills Redis late. Only the game card's creator ID and username
+use the five-minute user cache. Cached profiles cannot authorize actions.
+
+Banning or deleting an account increments its PostgreSQL session version in
+the same write. All prior cookies and pending player commands remain invalid
+after unban or restore. A fresh sign-in issues a new session. Migration
+`0.34.7` treats legacy cookies as version zero and advances previously banned
+or deleted accounts. Upgrade all replicas together and drain old connections.
+Invalidate sessions before a rollback that drops the version column.
+
+Socket dispatch reads the Redis binding on each event. Direct and queued
+player commands recheck both the binding and the committed account version
+before execution. Revocation clears both Redis keys atomically, disconnects
+the transport and submits any required leave through the game executor.
+Room bans and global mutes remain independent of account status.
+
 Guards on every admin action on another account (`AdminService.assertCanModerateUser`):
 
 - Nobody acts on their own account (`cannot_moderate_self`, 403).
@@ -31,7 +49,8 @@ Guards on every admin action on another account (`AdminService.assertCanModerate
 
 - `GET /games` lists every game, private ones included. `GET /games/{id}` adds everyone in it.
 - `POST /games/{id}/players/{playerId}/kick` removes anyone connected, the showman included. The
-  room receives `player-kicked`.
+  room receives `player-kicked` and `user-leave`. The removed socket loses its game binding,
+  chat access and game profile subscriptions on the server. It can request admission again.
 - `POST /games/{id}/pause` and `/unpause` work like the showman's; the room receives `game-pause` /
   `game-unpause`.
 - `DELETE /games/{id}` closes the game: everyone in it receives `game-closed`

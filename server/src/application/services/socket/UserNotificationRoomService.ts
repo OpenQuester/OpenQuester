@@ -3,6 +3,7 @@ import { inject, singleton } from "tsyringe";
 import { DI_TOKENS } from "shared/di/tokens";
 import { RealtimeEvents } from "application/ports/realtime/RealtimeEvent";
 import { type RealtimeGateway } from "application/ports/realtime/RealtimeGateway";
+import { USER_NOTIFICATION_ROOM_PREFIX } from "domain/constants/socket";
 import { SocketIOUserEvents } from "domain/enums/SocketIOEvents";
 import { UserDTO } from "domain/types/dto/user/UserDTO";
 import { UserChangeBroadcastData } from "domain/types/socket/events/SocketEventInterfaces";
@@ -26,22 +27,7 @@ export class UserNotificationRoomService {
    * Gets the room name for a user's notification room
    */
   public getUserNotificationRoom(userId: number): string {
-    return `user-change-${userId}`;
-  }
-
-  /**
-   * Subscribe a socket to a user's notification room
-   */
-  public async subscribeToUserNotifications(socketId: string, userId: number): Promise<void> {
-    const roomName = this.getUserNotificationRoom(userId);
-
-    // Works cross-instance via Redis adapter
-    this.realtimeGateway.joinRoom(socketId, roomName);
-
-    this.logger.trace(
-      `Socket ${socketId} subscribed to user ${userId} notifications (room: ${roomName})`,
-      { prefix: LogPrefix.NOTIFICATION }
-    );
+    return `${USER_NOTIFICATION_ROOM_PREFIX}${userId}`;
   }
 
   /**
@@ -86,18 +72,6 @@ export class UserNotificationRoomService {
       `All players in game ${gameId} unsubscribed from user ${userId} notifications (room: ${userRoom})`,
       { prefix: LogPrefix.NOTIFICATION }
     );
-  }
-
-  /**
-   * Subscribe a socket to multiple users' notification rooms (when joining a game)
-   */
-  public async subscribeToMultipleUserNotifications(
-    socketId: string,
-    userIds: number[]
-  ): Promise<void> {
-    for (const userId of userIds) {
-      await this.subscribeToUserNotifications(socketId, userId);
-    }
   }
 
   /**

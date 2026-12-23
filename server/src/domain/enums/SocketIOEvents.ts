@@ -2,6 +2,7 @@ export enum SocketIOEvents {
   ERROR = "error",
   DISCONNECT = "disconnect",
   CONNECTION = "connection",
+  AUTH_CHALLENGE = "auth-challenge",
   GAMES = "games",
   CHAT_MESSAGE = "chat-message",
   NOTIFICATIONS = "notifications"

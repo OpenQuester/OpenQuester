@@ -15,7 +15,9 @@ Common payload shapes (backend types):
 Namespace:
 
 - Game-flow events are emitted on `/games`.
-- `POST /v1/auth/socket` associates the HTTP session with the connected socket id.
+- On each `/games` connection, emit `auth-challenge` with no payload and an acknowledgement callback. The callback receives a single-use, 64-character lowercase hex string valid for 30 seconds. A new request replaces the previous challenge.
+- Send `{socketId, challenge}` with the session cookie to `POST /v1/auth/socket`, then wait for HTTP 200 before joining. Reconnects require a fresh challenge. Deploy the updated server and clients together.
+- Only the connection owner consumes the challenge. An HTTP handler on another replica requests confirmation via the Socket.IO adapter. Replacement revokes the previous binding and disconnects only the local socket whose ID and account match on its owning server.
 
 ---
 

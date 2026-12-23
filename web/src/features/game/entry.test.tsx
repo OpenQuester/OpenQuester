@@ -35,6 +35,8 @@ const { socket, listeners } = vi.hoisted(() => {
     listeners,
     socket: {
       id: "game-entry-socket",
+      timeout: vi.fn().mockReturnThis(),
+      emitWithAck: vi.fn().mockResolvedValue("a".repeat(64)),
       on: vi.fn((name: string, listener: () => void) => listeners.set(name, listener)),
       emit: vi.fn(),
       removeAllListeners: vi.fn(() => listeners.clear()),

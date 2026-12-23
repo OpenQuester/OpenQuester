@@ -14,11 +14,13 @@ Not in scope:
 
 ## Quick rules
 
-- Clients authenticate Socket.IO with `POST /v1/auth/socket` and then use the `/games` namespace for game-flow events.
+- Clients connect to `/games`, request an `auth-challenge` acknowledgement and send it with the socket ID to `POST /v1/auth/socket` before emitting game actions.
 - The lobby-level `games` event uses `GameEventDTO` (`created`, `changed`, `deleted`) and is documented in `../../openapi/schema.json`.
 - **One event name can be both directions**: most events are both **client → server** (request) and **server → client** (broadcast).
 - **Errors** are sent only to the origin socket via `error` (payload: `{ message: string }`).
-- **Per-game action queue**: game-changing events run through a lock+queue per `gameId`, so the backend applies changes sequentially. Queued actions use the same mutation processing path as actions that start immediately.
+- **Per-game action queue** applies admitted changes sequentially. Invalid input,
+  unauthorized showman controls and exhausted queue budgets can return an error
+  before enqueueing. See the [admission rules](../game-action-executor.md#queue-key).
 - **Direct execution**: read-only actions such as `chat-message` bypass the mutation queue but still load game/session context for validation.
 - **Role-based data filtering**:
   - `question-data`: showman receives full question; others receive a “simple” question.
