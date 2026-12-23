@@ -2,8 +2,18 @@ import { type Express } from "express";
 import { container } from "tsyringe";
 import { Repository } from "typeorm";
 
+import { type RealtimeGateway } from "application/ports/realtime/RealtimeGateway";
+import { UserNotificationRoomService } from "application/services/socket/UserNotificationRoomService";
+import { DI_TOKENS } from "shared/di/tokens";
 import { UserService } from "application/services/user/UserService";
-import { SocketIOEvents } from "domain/enums/SocketIOEvents";
+import {
+  SocketIOEvents,
+  SocketIOGameEvents,
+  SocketIOUserEvents
+} from "domain/enums/SocketIOEvents";
+import { PlayerGameStatus } from "domain/types/game/PlayerGameStatus";
+import { SocketChatRepository } from "infrastructure/database/repositories/socket/SocketChatRepository";
+import { createHttpTestClient } from "tests/e2e/harness/HttpTestClient";
 import { QuestionState } from "domain/types/dto/game/state/QuestionState";
 import { PlayerRole } from "domain/types/game/PlayerRole";
 import { ChatMessageInputData } from "domain/types/socket/chat/ChatMessageInputData";
@@ -91,6 +101,125 @@ describe("Socket Game Chat Tests", () => {
   });
 
   describe("Chat Functionality", () => {
+    it("keeps shared peer updates when removal from a previous game arrives late", () =>
+      suite.scenario(async (scenario) => {
+        const { gameId, playerSockets, playerUsers } =
+          await utils.setupGameTestEnvironment(userRepo, app, 2, 0);
+        await scenario.assert.waitForActionsComplete({ gameId });
+        const socket = playerSockets[0];
+        const gateway = container.resolve<RealtimeGateway>(DI_TOKENS.RealtimeGateway);
+        const notifications = container.resolve(UserNotificationRoomService);
+        const peerRoom = notifications.getUserNotificationRoom(playerUsers[1].id);
+        const oldGame = "previous-game";
+        gateway.joinRoom(socket.id!, oldGame);
+        expect(
+          await suite.testUtils.waitForCondition(async () =>
+            (await gateway.getRoomSocketIds(oldGame)).includes(socket.id!)
+          )
+        ).toBe(true);
+        expect(await gateway.getRoomSocketIds(peerRoom)).toContain(socket.id);
+
+        await gateway.removeGameAccess({
+          gameId: oldGame,
+          socketId: socket.id!,
+          userId: playerUsers[0].id
+        });
+
+        expect(await gateway.getRoomSocketIds(oldGame)).not.toContain(socket.id);
+        expect(await gateway.getRoomSocketIds(gameId)).toContain(socket.id);
+        expect(await gateway.getRoomSocketIds(peerRoom)).toContain(socket.id);
+        const updated = scenario.waitForEvent(socket, SocketIOUserEvents.USER_CHANGE);
+        await notifications.emitUserChange(await container.resolve(UserService).get(playerUsers[1].id));
+        expect(await updated).toMatchObject({ userData: { id: playerUsers[1].id } });
+      }));
+
+    it("revokes game and profile access until explicit readmission on a kicked connection", () =>
+      suite.scenario(async (scenario) => {
+        const {
+          showmanSocket: host,
+          gameId,
+          playerSockets: players,
+          playerUsers
+        } = await utils.setupGameTestEnvironment(userRepo, app, 2, 0);
+        const [removed, peer] = players;
+        const playerId = playerUsers[0].id;
+        const mark = scenario.mark();
+        const kicked = scenario.waitForEvent(removed, SocketIOGameEvents.PLAYER_KICKED);
+        const left = scenario.waitForEvent(removed, SocketIOGameEvents.LEAVE);
+        scenario.actor(host).emit(SocketIOGameEvents.PLAYER_KICKED, { playerId });
+        expect(await kicked).toMatchObject({ playerId });
+        expect(await left).toMatchObject({ user: playerId });
+        await scenario.assert.waitForActionsComplete({ gameId });
+        expect(removed.connected).toBe(true);
+        expect((await utils.getSocketUserData(removed))?.gameId).toBeNull();
+        const denied = scenario.waitForEvent(removed, SocketIOEvents.ERROR);
+        scenario.actor(removed).emit(SocketIOEvents.CHAT_MESSAGE, { message: "removed message" });
+        expect(await denied).toMatchObject({ message: expect.any(String) });
+        const game = await utils.getGameFromGameService(gameId);
+        const chat = container.resolve(SocketChatRepository);
+        // A direct action may have read the old membership before the kick.
+        await expect(
+          chat.saveChatMessage({
+            gameId,
+            gameCreatedAt: game.createdAt,
+            user: playerId,
+            socketId: removed.id!,
+            message: "late append"
+          })
+        ).rejects.toThrow();
+        const history = await chat.getMessages(gameId, game.createdAt, 20);
+        expect(history.map((item) => item.message)).not.toContain("removed message");
+        expect(history.map((item) => item.message)).not.toContain("late append");
+        const updated = scenario.waitForEvent(host, SocketIOUserEvents.USER_CHANGE);
+        const { cookie } = await utils.loginExistingUser(app, playerUsers[1].id);
+        await createHttpTestClient(suite.serverUrl)
+          .patch("/v1/me")
+          .set("Cookie", cookie[0])
+          .send({ username: "newpeername" })
+          .expect(200);
+        await updated;
+        await sendChatMessageAndWait(scenario, peer, "members only");
+        for (const event of [SocketIOEvents.CHAT_MESSAGE, SocketIOUserEvents.USER_CHANGE]) {
+          await scenario.assert.noInbound({
+            actor: scenario.actor(removed),
+            event,
+            afterSequence: mark,
+            durationMs: TEST_TIMEOUTS.SOCKET_NO_EVENT_WAIT_MS
+          });
+        }
+        await utils.joinSpecificGameWithData(removed, gameId, PlayerRole.PLAYER);
+        const received = waitForChatMessageWithText(scenario, peer, "back again");
+        await sendChatMessageAndWait(scenario, removed, "back again");
+        expect((await received).user).toBe(playerId);
+      }));
+
+    it.each(["disconnected", "banned"])(
+      "rejects chat from a %s member with stale routing",
+      (state) =>
+        suite.scenario(async (scenario) => {
+          const {
+            gameId,
+            playerSockets: [socket],
+            playerUsers: [user]
+          } = await utils.setupGameTestEnvironment(userRepo, app, 1, 0);
+          const game = await utils.getGameFromGameService(gameId);
+          const player = game.getPlayer(user.id, { fetchDisconnected: false })!;
+          if (state === "banned") {
+            player.isBanned = true;
+          } else {
+            player.gameStatus = PlayerGameStatus.DISCONNECTED;
+          }
+          await utils.updateGame(game);
+          const denied = scenario.waitForEvent(socket, SocketIOEvents.ERROR);
+          scenario.actor(socket).emit(SocketIOEvents.CHAT_MESSAGE, { message: "stale membership" });
+          expect(await denied).toMatchObject({ message: expect.any(String) });
+          const history = await container
+            .resolve(SocketChatRepository)
+            .getMessages(gameId, game.createdAt, 20);
+          expect(history.map((item) => item.message)).not.toContain("stale membership");
+        })
+    );
+
     it("should broadcast chat messages from showman to all participants", () =>
       suite.scenario(async (scenario) => {
         await prepareChat();

@@ -49,7 +49,8 @@ Guards on every admin action on another account (`AdminService.assertCanModerate
 
 - `GET /games` lists every game, private ones included. `GET /games/{id}` adds everyone in it.
 - `POST /games/{id}/players/{playerId}/kick` removes anyone connected, the showman included. The
-  room receives `player-kicked`.
+  room receives `player-kicked` and `user-leave`. The removed socket loses its game binding,
+  chat access and game profile subscriptions on the server. It can request admission again.
 - `POST /games/{id}/pause` and `/unpause` work like the showman's; the room receives `game-pause` /
   `game-unpause`.
 - `DELETE /games/{id}` closes the game: everyone in it receives `game-closed`
