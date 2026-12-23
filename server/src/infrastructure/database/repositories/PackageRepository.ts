@@ -4,6 +4,8 @@ import { EntityManager, In, IsNull, Repository } from "typeorm";
 import { DI_TOKENS } from "shared/di/tokens";
 import { ClientResponse } from "domain/enums/ClientResponse";
 import { FileSource } from "domain/enums/file/FileSource";
+import { PackageFileType } from "domain/enums/package/PackageFileType";
+import { type PackageFileDTO } from "domain/types/dto/package/PackageFileDTO";
 import { PackageUploadStatus } from "domain/enums/package/PackageUploadStatus";
 import { ClientError } from "domain/errors/ClientError";
 import { ServerError } from "domain/errors/ServerError";
@@ -31,7 +33,12 @@ import { PackageTagRepository } from "infrastructure/database/repositories/Packa
 import { FileRepository } from "infrastructure/database/repositories/FileRepository";
 
 type OrderMapEntry =
-  "rounds" | "themes" | "questions" | "questionFiles" | "answerFiles" | "answers";
+  | "rounds"
+  | "themes"
+  | "questions"
+  | "questionFiles"
+  | "answerFiles"
+  | "answers";
 
 /**
  * Repository for Package entity operations.
@@ -49,6 +56,17 @@ export class PackageRepository {
   }
 
   public async get(id: number, select: (keyof Package)[], relations: string[]) {
+    if (relations.includes("rounds")) {
+      // Load sibling collections independently from one version of the package.
+      return this.repository.manager.transaction("REPEATABLE READ", (manager) =>
+        manager.findOne(Package, {
+          where: { id },
+          select,
+          relations,
+          relationLoadStrategy: "query"
+        })
+      );
+    }
     return this.repository.findOne({
       where: { id },
       select,
@@ -568,31 +586,56 @@ export class PackageRepository {
     });
   }
 
+  /** Read only the filename and every kind it was used as. */
+  public async getPackageMedia(
+    packageId: number,
+    manager: EntityManager = this.db.dataSource.manager
+  ): Promise<PackageFileDTO[]> {
+    const media = await manager
+      .getRepository(Package)
+      .createQueryBuilder("pack")
+      .innerJoin("pack.logo", "file")
+      .select("file.filename", "md5")
+      .addSelect(":kind", "type")
+      .setParameter("kind", PackageFileType.IMAGE)
+      .where("pack.id = :packageId", { packageId })
+      .getRawMany<PackageFileDTO>();
+
+    // Joining sibling lists together multiplies the number of rows per question.
+    for (const relation of ["questionFiles", "answerFiles", "answers"]) {
+      const files = await manager
+        .getRepository(Package)
+        .createQueryBuilder("pack")
+        .innerJoin("pack.rounds", "round")
+        .innerJoin("round.themes", "theme")
+        .innerJoin("theme.questions", "question")
+        .innerJoin(`question.${relation}`, "media")
+        .innerJoin("media.file", "file")
+        .select("file.filename", "md5")
+        .addSelect("media.type", "type")
+        .distinct(true)
+        .where("pack.id = :packageId", { packageId })
+        .getRawMany<PackageFileDTO>();
+      media.push(...files);
+    }
+    return media;
+  }
+
   /** Delete package references; the shared cleanup service checks files after commit. */
   public async deletePackageData(packageId: number): Promise<{ filenames: string[] }> {
     return this.db.dataSource.transaction(async (transaction) => {
       const packageEntity = await transaction.findOne(Package, {
         where: { id: packageId },
-        relations: [
-          "logo",
-          "rounds",
-          "rounds.themes",
-          "rounds.themes.questions",
-          "rounds.themes.questions.questionFiles",
-          "rounds.themes.questions.questionFiles.file",
-          "rounds.themes.questions.answerFiles",
-          "rounds.themes.questions.answerFiles.file",
-          "rounds.themes.questions.answers",
-          "rounds.themes.questions.answers.file",
-          "tags"
-        ]
+        select: ["id"],
+        relations: ["tags"],
+        lock: { mode: "pessimistic_write", tables: ["package"] }
       });
 
       if (!packageEntity) {
         throw new ClientError(ClientResponse.PACKAGE_NOT_FOUND, 404);
       }
 
-      const allFiles = this.collectPackageFiles(packageEntity);
+      const media = await this.getPackageMedia(packageId, transaction);
       const tagUsageCountsById = await this.getTagUsageCountsById(
         transaction,
         packageEntity.tags?.map((tag) => tag.id) ?? []
@@ -601,6 +644,8 @@ export class PackageRepository {
       // The FK uses SET NULL, so remove only this package's ownership rows first.
       await transaction.delete(FileUsage, { package: { id: packageEntity.id } });
 
+      await transaction.delete(Package, packageEntity.id);
+
       if (tagsToDelete.length > 0) {
         await transaction.delete(
           PackageTag,
@@ -608,55 +653,8 @@ export class PackageRepository {
         );
       }
 
-      await transaction.delete(Package, packageEntity.id);
-      return { filenames: [...new Set(allFiles.map((file) => file.filename))] };
+      return { filenames: [...new Set(media.map((file) => file.md5))] };
     });
-  }
-
-  private collectPackageFiles(packageEntity: Package): { filename: string; id: number }[] {
-    const allFiles: { filename: string; id: number }[] = [];
-
-    if (packageEntity.logo) {
-      allFiles.push({
-        filename: packageEntity.logo.filename,
-        id: packageEntity.logo.id
-      });
-    }
-
-    packageEntity.rounds?.forEach((round) => {
-      round.themes?.forEach((theme) => {
-        theme.questions?.forEach((question) => {
-          question.questionFiles?.forEach((questionFile) => {
-            if (questionFile.file) {
-              allFiles.push({
-                filename: questionFile.file.filename,
-                id: questionFile.file.id
-              });
-            }
-          });
-
-          question.answerFiles?.forEach((answerFile) => {
-            if (answerFile.file) {
-              allFiles.push({
-                filename: answerFile.file.filename,
-                id: answerFile.file.id
-              });
-            }
-          });
-
-          question.answers?.forEach((answer) => {
-            if (answer.file) {
-              allFiles.push({
-                filename: answer.file.filename,
-                id: answer.file.id
-              });
-            }
-          });
-        });
-      });
-    });
-
-    return allFiles;
   }
 
   private async getTagUsageCountsById(

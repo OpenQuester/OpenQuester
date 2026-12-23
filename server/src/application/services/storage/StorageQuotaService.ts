@@ -6,6 +6,7 @@ import { ClientError } from "domain/errors/ClientError";
 import { ClientResponse } from "domain/enums/ClientResponse";
 import { HttpStatus } from "domain/enums/HttpStatus";
 import { PackageFileType } from "domain/enums/package/PackageFileType";
+import { type PackageFileDTO } from "domain/types/dto/package/PackageFileDTO";
 import { type PackageDTO } from "domain/types/dto/package/PackageDTO";
 import { type S3Context } from "domain/types/file/S3Context";
 import {
@@ -26,10 +27,7 @@ import { Environment } from "shared/config/Environment";
 import { type ILogger } from "shared/logging/ILogger";
 import { LogPrefix } from "shared/logging/LogPrefix";
 import { type ObjectStorage } from "shared/storage/ObjectStorage";
-import {
-  PackageMediaLogic,
-  type PackageMediaContent
-} from "domain/logic/package/PackageMediaLogic";
+import { PackageMediaLogic } from "domain/logic/package/PackageMediaLogic";
 import { ByteUtils } from "domain/utils/ByteUtils";
 
 /** Uploads stop when the bucket reaches this share of S3_BUCKET_QUOTA_BYTES. */
@@ -177,10 +175,10 @@ export class StorageQuotaService {
   /** Final acceptance uses only sizes confirmed by storage, never declarations. */
   public async assertStoredPackageFits(
     user: StorageQuotaUser,
-    content: PackageMediaContent,
+    media: PackageFileDTO[],
     packageId: number
   ): Promise<void> {
-    const fileKinds = PackageMediaLogic.collectFiles(content);
+    const fileKinds = PackageMediaLogic.fileKinds(media);
     const sizes = await this.storageRepository.getSizes([...fileKinds.keys()], true);
     if (sizes.size !== fileKinds.size) {
       throw new ClientError(ClientResponse.PACKAGE_UPLOAD_UNFINISHED, HttpStatus.CONFLICT, {

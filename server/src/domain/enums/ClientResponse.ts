@@ -39,6 +39,7 @@ export enum ClientResponse {
   PACKAGE_CONTENT_STEP_LIMIT = "package_content_step_limit",
   PACKAGE_CONTENT_FILE_LIMIT = "package_content_file_limit",
   PACKAGE_MEDIA_FILE_LIMIT = "package_media_file_limit",
+  PACKAGE_STRUCTURE_LIMIT = "package_structure_limit",
   PACKAGE_NOT_FOUND = "package_not_found",
   PACKAGE_CORRUPTED = "package_corrupted",
   ORDER_DUPLICATED = "order_duplicated",

@@ -25,6 +25,11 @@ be played, and its author can finish the upload later.
   confirmed and its measured sizes pass the file, package, author and bucket
   limits. Already confirmed files need no new upload. The response carries
   `uploadStatus`.
+- Verification reads the upload version and author, then checks measured quotas
+  using only filenames and their media kinds. Logo, question media, answer
+  media and choice images are read separately. Detailed reads use a single
+  database snapshot with separate relation queries so sibling collections
+  cannot multiply each other's rows.
 - Public package reads and game creation or package changes use the saved
   status. Verification runs through the author/editor-only
   `GET /v1/packages/{id}/upload` and the five-minute `PackageUploadCheckJob`.

@@ -18,9 +18,11 @@ import { PackageUploadService } from "application/services/package/PackageUpload
 import { RedisService } from "application/services/redis/RedisService";
 import { StorageQuotaService } from "application/services/storage/StorageQuotaService";
 import { AgeRestriction } from "domain/enums/game/AgeRestriction";
+import { PackageFileType } from "domain/enums/package/PackageFileType";
 import { PackageUploadStatus } from "domain/enums/package/PackageUploadStatus";
 import { Permissions } from "domain/enums/Permissions";
 import { type PackageDTO } from "domain/types/dto/package/PackageDTO";
+import { validatePackageUploadLimits } from "domain/validators/validatePackageContentLimits";
 import { UserCacheStore } from "infrastructure/cache/UserCacheStore";
 import { File } from "infrastructure/database/models/File";
 import { Package } from "infrastructure/database/models/package/Package";
@@ -381,6 +383,138 @@ describe("Package upload state", () => {
     expect(await container.resolve(StorageRepository).getSizes([...files, alias], true)).toEqual(
       persisted
     );
+  });
+
+  it("counts every occurrence at the package and question count boundaries", () => {
+    const content = packageWith(new User(), [md5(1)]);
+    const theme = content.rounds[0].themes[0];
+    const template = theme.questions[0];
+    // One round, one theme, 1,000 questions and 998 references to the same file.
+    content.rounds = [content.rounds[0]];
+    content.rounds[0].themes = [theme];
+    theme.questions = Array.from({ length: 1000 }, (_, order) => ({
+      ...template,
+      order,
+      questionFiles: order < 998 ? template.questionFiles : []
+    }));
+    expect(() => validatePackageUploadLimits(content)).not.toThrow();
+    content.tags = [{ tag: "extra" }];
+    expect(() => validatePackageUploadLimits(content)).toThrow(
+      expect.objectContaining({
+        code: 413,
+        textArgs: { items: "entries", actual: 2001, max: 2000 }
+      })
+    );
+    content.tags = [];
+    theme.questions.push({ ...template, order: 1000, questionFiles: [] });
+    expect(() => validatePackageUploadLimits(content)).toThrow(
+      expect.objectContaining({
+        code: 413,
+        textArgs: { items: "questions", actual: 1001, max: 1000 }
+      })
+    );
+  });
+
+  it("rejects repeated media and excessive tags before persisting a create or replacement", async () => {
+    const { user, cookie } = await testUtils.createAndLoginUser(`package_limits_${Date.now()}`);
+    const created = await http
+      .post("/v1/packages")
+      .set("Cookie", cookie)
+      .send({ content: packageWith(user, []) });
+    expect(created.status).toBe(200);
+    const save = jest
+      .spyOn(container.resolve(PackageRepository), "create")
+      .mockRejectedValue(new Error("unexpected save"));
+    const content = packageWith(user, [md5(1)]);
+    const theme = content.rounds[0].themes[0];
+    const template = theme.questions[0];
+    const files = Array.from({ length: 5 }, (_, order) => ({
+      ...template.questionFiles![0],
+      order
+    }));
+    const choice = theme.questions.find((question) => question.answers?.length)!;
+    const answers = Array.from({ length: 190 }, (_, order) => ({ order, text: "A", file: null }));
+    theme.questions = Array.from({ length: 10 }, (_, order) => ({
+      ...choice,
+      answers,
+      order,
+      questionFiles: files,
+      answerFiles: files
+    }));
+    const tagged = packageWith(user, []);
+    tagged.tags = Array.from({ length: 101 }, (_, n) => ({ tag: `tag${n}` }));
+    for (const invalid of [content, tagged]) {
+      expect(Buffer.byteLength(JSON.stringify({ content: invalid }))).toBeLessThan(100 * 1024);
+      for (const request of [
+        http.post("/v1/packages"),
+        http.put(`/v1/packages/${created.body.id}`)
+      ]) {
+        const response = await request.set("Cookie", cookie).send({ content: invalid });
+        expect(response.status).toBe(413);
+      }
+    }
+    expect(save).not.toHaveBeenCalled();
+    expect(await fileRepo.count()).toBe(0);
+    expect(await packageRepo.count()).toBe(1);
+  });
+
+  it("loads package siblings independently and verifies media without the full graph", async () => {
+    const { user, cookie } = await testUtils.createAndLoginUser(`package_reads_${Date.now()}`);
+    const content = packageWith(user, [md5(1)]);
+    const theme = content.rounds[0].themes[0];
+    const question = theme.questions[0];
+    const item = question.questionFiles![0];
+    const media = Array.from({ length: 300 }, (_, order) => ({
+      ...item,
+      order,
+      waitForFinish: order % 10 === 9
+    }));
+    question.questionFiles = media;
+    question.answerFiles = media.map((file) => ({
+      ...file,
+      file: { md5: md5(1), type: PackageFileType.AUDIO }
+    }));
+    theme.questions = [question];
+    content.tags = Array.from({ length: 100 }, (_, n) => ({ tag: `tag${n}` }));
+    const collections = [
+      "packages_tags",
+      "package_question_file",
+      "package_answer_file",
+      "package_question_choice_answer"
+    ];
+    // Fail before executing a regressed join against the boundary fixture.
+    const queries = jest.spyOn(dataSource.logger, "logQuery").mockImplementation((sql) => {
+      if (!sql.startsWith("SELECT")) return;
+      const joined = collections.filter((table) => sql.includes(`JOIN "${table}"`));
+      expect(joined.length).toBeLessThanOrEqual(1);
+    });
+    const read = jest.spyOn(container.resolve(PackageRepository), "get");
+    const created = await http.post("/v1/packages").set("Cookie", cookie).send({ content });
+    expect(created.status).toBe(200);
+    const id = created.body.id;
+    stored.add(md5(1));
+    const state = await http.get(`/v1/packages/${id}/upload`).set("Cookie", cookie);
+    expect(state.body).toMatchObject({ status: "ready", totalFiles: 1 });
+    expect(await container.resolve(PackageRepository).getPackageMedia(id)).toEqual([
+      { md5: md5(1), type: "image" },
+      { md5: md5(1), type: "audio" }
+    ]);
+    expect(read.mock.calls.some(([, , relations]) => relations.includes("rounds"))).toBe(false);
+
+    const detail = await http.get(`/v1/packages/${id}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.tags).toHaveLength(content.tags.length);
+    const reloaded = detail.body.rounds[0].themes[0].questions[0];
+    expect(reloaded.questionFiles).toHaveLength(question.questionFiles!.length);
+    expect(reloaded.answerFiles).toHaveLength(question.answerFiles!.length);
+    const deleted = await container.resolve(PackageRepository).deletePackageData(id);
+    expect(deleted.filenames).toEqual([md5(1)]);
+
+    const selects = queries.mock.calls
+      .map(([sql]) => sql)
+      .filter((sql) => sql.startsWith("SELECT"));
+    for (const table of collections)
+      expect(selects.some((sql) => sql.includes(`"${table}"`))).toBe(true);
   });
 
   it("limits distinct media names on both create and replacement", async () => {

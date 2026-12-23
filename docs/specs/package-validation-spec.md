@@ -68,6 +68,11 @@ A package should be considered broken when any of these are true:
 - package contains unsupported SIQ feature without safe fallback
 - final round lacks enough valid themes/questions for current gameplay rules
 - package exceeds hard storage/upload limits
+- new uploads and replacements exceed 100 tags, 1,000 questions, or 2,000
+  entries overall. Count each tag, logo, round, theme, question, choice option,
+  question file and answer file. Repeated files count on each occurrence.
+  A choice image belongs to its option. The separate 1,000 distinct media
+  limit still applies. Existing saved packages can still be read and played.
 - question or answer exceeds 30 authored steps or 10 file occurrences in one
   authored step. This includes text-only steps and newly started background audio.
   Repeated hashes count once per occurrence. Logos, choice images, and background
