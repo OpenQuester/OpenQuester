@@ -15,7 +15,14 @@ import {
   finalAnswerModel,
   finalReviewModel,
 } from "./finalModels";
-import { findPlayer, myRole, phaseOf, questionValue, type DisabledReason } from "@/game/selectors";
+import {
+  answerWindowOpensIn,
+  findPlayer,
+  myRole,
+  phaseOf,
+  questionValue,
+  type DisabledReason,
+} from "@/game/selectors";
 
 export function useDockModel(session: GameSession, myId: number): ActionDockModel {
   const { t } = useTranslation();
@@ -61,7 +68,13 @@ export function useDockModel(session: GameSession, myId: number): ActionDockMode
       next: t("script.next"),
       action: { kind: "info", text: t("script.waitPrice") },
     };
-  if (!answerWindowReady) {
+  // A resumed timer may be a few milliseconds ahead of the client. Keep an
+  // existing answer mounted only if all question content has already played.
+  const resumedAt = session.state.timer?.resumedAt;
+  if (
+    !answerWindowReady &&
+    (!resumedAt || answerWindowOpensIn(session, Date.parse(resumedAt)) > 0)
+  ) {
     return {
       status: t("dock.final.contentPlaying"),
       action: { kind: "info", text: t("dock.final.contentWait") },
