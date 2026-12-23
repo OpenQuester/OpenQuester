@@ -8,7 +8,6 @@ import { type Game } from "domain/entities/game/Game";
 import { ClientResponse } from "domain/enums/ClientResponse";
 import { DataMutationType } from "domain/enums/DataMutationType";
 import { PlayerRole } from "domain/types/game/PlayerRole";
-import { HttpStatus } from "domain/enums/HttpStatus";
 import { SocketIOGameEvents } from "domain/enums/SocketIOEvents";
 import { ClientError } from "domain/errors/ClientError";
 import { SocketBroadcastTarget } from "domain/enums/SocketBroadcastTarget";
@@ -61,16 +60,14 @@ export class JoinGameUseCase implements GameActionHandler<GameJoinInputData, Gam
     GameStateValidator.validateGameNotFinished(game);
 
     // 3. Fetch user entity from DB (1 RT)
-    const user = await this.userService.get(userData.id, {
+    const account = await this.userService.getUserBySession(userData.id, {
       select: ["id", "username", "name"],
       relations: ["avatar"],
       relationSelects: {
         avatar: ["id", "filename"]
       }
     });
-    if (!user) {
-      throw new ClientError(ClientResponse.USER_NOT_FOUND, HttpStatus.NOT_FOUND);
-    }
+    const user = this.userService.toDTO(account);
 
     // 4. Check reconnect state and run domain validation (0 RT)
     // existingPlayer is non-null when the user was already in this game

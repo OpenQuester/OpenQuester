@@ -17,7 +17,8 @@
       "endpoint": "POST /v1/auth/socket",
       "requestSchema": "#/components/schemas/InputSocketIOAuth",
       "sessionSecurity": "SessionAuth",
-      "description": "Send the connected Socket.IO socket id while authenticated by the HTTP session cookie. The server stores the socket session for later game action routing."
+      "challengeEvent": "auth-challenge",
+      "description": "After each connection, emit auth-challenge on /games with an acknowledgement callback and no payload. Send the returned single-use hex string and that socket's id with the HTTP session cookie within 30 seconds. Requesting another challenge replaces the previous one."
     },
     "delivery": {
       "errors": "Socket errors are emitted to the origin socket with the standard error event and payload { \"message\": string }.",
@@ -1512,7 +1513,7 @@
     "/v1/auth/socket": {
       "post": {
         "summary": "Authorize socket.io connection",
-        "description": "Associates the authenticated HTTP session with a Socket.IO socket id. Call this after the Socket.IO connection is established and before emitting game events on the /games namespace.",
+        "description": "Bind the authenticated HTTP session to a live /games socket using its single-use auth-challenge acknowledgement. Wait for success before sending game events. Repeat after reconnecting.",
         "tags": [
           "Auth"
         ],
@@ -1528,7 +1529,22 @@
         },
         "responses": {
           "200": {
-            "description": "User logged in successfully"
+            "description": "Socket authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["serverTimeMs"],
+                  "properties": {
+                    "serverTimeMs": {
+                      "type": "integer",
+                      "format": "int64",
+                      "description": "Server epoch milliseconds at response time for game timer synchronization."
+                    }
+                  }
+                }
+              }
+            }
           },
           "400": {
             "description": "Socket authentication error",
@@ -6689,13 +6705,21 @@
         "properties": {
           "socketId": {
             "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
             "examples": [
               "Q04nceF-7noEw52hAAAD"
             ]
+          },
+          "challenge": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Single-use result of auth-challenge on this connection. Expires after 30 seconds."
           }
         },
         "required": [
-          "socketId"
+          "socketId",
+          "challenge"
         ]
       },
       "PlayerRole": {
@@ -7734,6 +7758,7 @@
           "error",
           "disconnect",
           "connection",
+          "auth-challenge",
           "games",
           "chat-message",
           "notifications"

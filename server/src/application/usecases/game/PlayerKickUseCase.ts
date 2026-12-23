@@ -58,6 +58,7 @@ export class PlayerKickUseCase
     );
 
     const mutations = [...leaveResult.mutations];
+    mutations.push({ type: DataMutationType.REMOVE_GAME_ACCESS, userId: targetPlayerId });
 
     if (wasPlayer) {
       mutations.push({

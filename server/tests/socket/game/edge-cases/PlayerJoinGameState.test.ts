@@ -415,7 +415,7 @@ describe("Player Join Game State Tests", () => {
       }
     );
 
-    it.each(["leave", "role", "timeout", "rejoin"])(
+    it.each(["leave", "role", "timeout", "rejoin", "replacement"])(
       "finishes final media preparation on %s",
       async (mode) => {
         await suite.scenario(async (scenario) => {
@@ -485,8 +485,10 @@ describe("Player Join Game State Tests", () => {
             const game = await utils.getGameFromGameService(gameId);
             await container.resolve(GameService).saveTimer(game.gameState.timer!, gameId, 30);
           }
-          if (mode === "rejoin") {
-            await utils.disconnectAndCleanup(playerSockets[0]);
+          if (mode === "rejoin" || mode === "replacement") {
+            if (mode === "rejoin") {
+              await utils.disconnectAndCleanup(playerSockets[0]);
+            }
             const { socket } = await utils.createSocketForExistingUser(playerUsers[0].id);
             reconnectedSocket = socket;
             const snapshot = scenario.waitForEvent<GameJoinOutputData>(
@@ -553,7 +555,7 @@ describe("Player Join Game State Tests", () => {
             expect(autoLoss?.reviewedAt).toBeUndefined();
           }
           scenario
-            .actor(mode === "rejoin" ? playerSockets[1] : playerSockets[0])
+            .actor(reconnectedSocket ? playerSockets[1] : playerSockets[0])
             .emit(SocketIOGameEvents.MEDIA_DOWNLOADED, { mediaPreparationId: preparationId });
           await scenario.assert.waitForActionsComplete({ gameId });
           expect((await utils.getGameState(gameId)).questionState).toBe(QuestionState.ANSWERING);

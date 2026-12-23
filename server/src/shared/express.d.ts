@@ -6,6 +6,7 @@ import { type RequestAuthContext } from "shared/context/RequestAuthContext";
 declare module "express-session" {
   interface SessionData {
     userId: number;
+    sessionVersion?: number;
     isGuest?: boolean;
     /** Signed in inside the Discord Activity iframe: keep its host-only cookie */
     discordActivity?: boolean;

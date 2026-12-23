@@ -4,6 +4,7 @@ import { secretRoundPrices } from "domain/logic/question/secretQuestionRules";
 import { singleton } from "tsyringe";
 import { PackageStore } from "infrastructure/database/repositories/PackageStore";
 import { GameActionType } from "domain/enums/GameActionType";
+import { DataMutationType } from "domain/enums/DataMutationType";
 import { FinalRoundPhase } from "domain/enums/FinalRoundPhase";
 import { SocketIOGameEvents } from "domain/enums/SocketIOEvents";
 import { ClientResponse } from "domain/enums/ClientResponse";
@@ -466,7 +467,32 @@ export class QuestionScriptService {
             roundPrices: await this.loadRoundPrices(game, found.question)
           }
         );
-        return this.buildScriptUpdate(game, found.question, effects);
+        const continuation = this.buildScriptUpdate(game, found.question, effects);
+        // A departure can eliminate the last theme. Replace native phase
+        // timers and events without losing the roster and session changes.
+        const membership = result.mutations.filter((mutation) => {
+          switch (mutation.type) {
+            case DataMutationType.UPDATE_SOCKET_SESSION:
+            case DataMutationType.REMOVE_GAME_ACCESS:
+            case DataMutationType.DISCONNECT_SOCKET:
+            case DataMutationType.UPDATE_PLAYER_STATS:
+              return true;
+            case DataMutationType.BROADCAST:
+              return (
+                mutation.event === SocketIOGameEvents.PLAYER_KICKED ||
+                mutation.event === SocketIOGameEvents.LEAVE ||
+                mutation.event === SocketIOGameEvents.PLAYER_RESTRICTED ||
+                mutation.event === SocketIOGameEvents.PLAYER_ROLE_CHANGE
+              );
+            default:
+              return false;
+          }
+        });
+        return {
+          ...result,
+          mutations: [...membership, ...continuation.mutations],
+          broadcastGame: game
+        };
       }
     }
     return result;

@@ -101,8 +101,8 @@ export function setTestEnvDefaults(options: TestEnvDefaultsOptions = {}) {
   process.env.REDIS_HOST = redisSettings.host;
   process.env.REDIS_PORT = redisSettings.port;
   process.env.REDIS_DB_NUMBER = redisSettings.dbNumber;
-  process.env.CORS_ORIGINS = "localhost";
-  process.env.SOCKET_IO_CORS_ORIGINS = "localhost";
+  process.env.CORS_ORIGINS = "http://localhost:5173";
+  process.env.SOCKET_IO_CORS_ORIGINS = "http://localhost:5173";
   process.env.LOG_LEVEL = "trace";
   // Dummy S3, we don't check S3 in tests, used just to avoid errors
   process.env.S3_ENDPOINT = "http://localhost:9000";

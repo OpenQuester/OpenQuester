@@ -16,6 +16,16 @@ export const GAME_MAX_PLAYERS = 15;
 export const LOBBY_MIN_PLAYER_SLOTS = 2;
 export const SYSTEM_PLAYER_ID = -1;
 export const SYSTEM_SOCKET_ID = "SYSTEM";
+
+/** Leave room for server timers, disconnects and moderator commands under player load. */
+export const ACTION_QUEUE_LIMITS = {
+  count: 64,
+  bytes: 256 * 1024,
+  reservedCount: 32,
+  reservedBytes: 64 * 1024,
+  perSecond: 32,
+  ttlSeconds: 120
+} as const;
 /** 2 hours (updates with almost every action) */
 export const GAME_TTL_IN_SECONDS = 60 * 60 * 2;
 /** 15 minutes */

@@ -7,7 +7,7 @@ It does this with:
 
 - a **Redis lock** (so only one action can execute)
 - a **Redis queue** (so actions that arrive while locked are not lost)
-- an **IN pipeline / Lua drain prefetch** (game, timer, and socket session are loaded before handler execution)
+- a Lua drain that loads the game and timer, followed by a session check for player commands
 - an **OUT mutation processor** (handlers declare game/timer/socket/broadcast side effects instead of performing hidden writes)
 
 ---
@@ -30,7 +30,14 @@ It does this with:
 
 Call `submitAction(action)`.
 
-Every game-changing action is pushed to the game queue first. The submitter then tries to become the queue processor. If it cannot acquire the lock, it returns successfully and the current processor will drain the queued action later.
+The dispatcher validates the payload before queueing. Commands with no input accept
+an omitted body, `null` or an empty object after validated script coordinates are
+extracted. The transport disconnect reason is discarded.
+
+Redis checks admission, appends accepted work and tries to acquire the lock in one
+script. A busy lock means the current processor will handle the command. A full
+queue or an exhausted account budget returns `too_many_requests` without appending.
+The sender can retry after checking current game state.
 
 `GameAction` is a plain object like:
 
@@ -45,11 +52,12 @@ Every game-changing action is pushed to the game queue first. The submitter then
 
 For each `gameId`:
 
-1. Push the action to the Redis list queue.
+1. Check the identity budget, fixed role requirements, count and bytes before appending.
 2. Try to acquire the Redis lock with an owner token.
 3. If lock is busy, return; another processor is already draining.
 4. If lock is acquired, drain the queue:
-   - atomically verify lock ownership, pop the next action, reacquire the lock with a new token, and prefetch game/timer/socket session
+   - atomically verify lock ownership, pop the next action, reacquire the lock with a new token, and prefetch the game and timer
+   - verify the current socket binding and account version for player commands
    - execute the action handler with prefetched context
    - process declared mutations (Redis save/delete/timer operations, socket-session updates, stats, disconnects, completions, broadcasts)
    - run post-execution socket hooks
@@ -63,7 +71,7 @@ So it’s basically: **one FIFO list + one token-owned lock per game**, with one
 
 - Key: `game:action:lock:{gameId}`
 - Value: UUID owner token
-- TTL: 10 seconds by default
+- TTL: 20 seconds at admission, then 10 seconds on each drain
 
 Lock acquire is atomic in Redis (one command):
 
@@ -83,6 +91,26 @@ Meaning:
 - Type: Redis list
 - Push: `RPUSH` (to tail)
 - Pop: `LPOP` (from head)
+
+The limits live in `ACTION_QUEUE_LIMITS`. Each account gets 32 queued command attempts
+per one-second window across games and sockets (`game:action:rate:{userId}`).
+Ordinary commands can fill 64 entries or 256 KiB per game. Server timers, transport
+disconnects, forced leaves and moderator commands can use another 32 entries and
+64 KiB. The byte counter (`game:action:queue:{gameId}:bytes`) tracks the UTF-8 size
+of serialized entries. Each pop refunds that size. The list and counter expire
+after 120 seconds without an append or pop, and game deletion clears both.
+
+When the owner disappears, the next eligible submitter can drain a full queue without appending its
+rejected command. Older lists without counters drain first. Timer expirations, transport disconnects
+and forced leaves retry rejected admission for up to one queue lifetime with the original action ID
+and timestamp. Retries stop at enqueue. Player and moderator commands never retry automatically.
+Under the lock, disconnects check socket ownership and forced leaves skip a replacement session
+already in the game. Upgrade workers together so every producer and consumer maintains the same byte
+count.
+
+The game hash stores `activeShowmanId` for early checks of fixed showman controls.
+Older games use the saved roster until their next save. Handler authorization under
+the lock remains authoritative for every accepted action.
 
 Each list item is JSON.
 Important detail: `payload` is stored as a JSON _string_ inside the object.
@@ -116,7 +144,7 @@ That’s what prevents race conditions like double-scoring, double-advancing, et
 Note: the system guarantees **no overlap**, not a magical “perfect fairness” in network timing.
 Order is basically “who reached Redis first”.
 
-Important implementation detail: queued actions are not a weaker path. The drain script prefetches game state, active timer, and socket session for each queued action, then the normal handler + `DataMutationProcessor` path runs. That keeps queued behavior aligned with immediately processed behavior for broadcasts, timer mutations, game deletion, and socket-session updates.
+The dispatcher reads the Redis session and includes its account version in the action. Direct and queued player commands check the current Redis binding and PostgreSQL account in parallel before handling the action. A delayed command loses authority when the socket is replaced or the account is banned. Transport disconnects check binding ownership for cleanup. After binding revocation, replacement submits a server-side disconnect so a finalist preparing media keeps the right to answer. Account moderation submits a forced leave. Both skip stale cleanup if a new socket has already rejoined the same game.
 
 ## Common queued action scenarios
 

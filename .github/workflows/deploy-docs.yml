@@ -9,6 +9,12 @@ on:
       - 'websites/docs/**'
       - 'server/docs/**'
       - '.github/workflows/deploy-docs.yml'
+  pull_request:
+    paths:
+      - 'PRIVACY_POLICY.md'
+      - 'websites/docs/**'
+      - 'server/docs/**'
+      - '.github/workflows/deploy-docs.yml'
   workflow_dispatch:
 
 jobs:
@@ -16,43 +22,53 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      deployments: write
-    
+
     name: Deploy Documentation Site
-    
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-      
+
       - name: Setup Hugo
         uses: peaceiris/actions-hugo@v3
         with:
           hugo-version: '0.158.0'
           extended: true
-      
+
       - name: Download Hugo themes
         run: |
           mkdir -p websites/docs/themes
           cd websites/docs/themes
           git clone --depth 1 https://github.com/alex-shpak/hugo-book hugo-book
           rm -rf hugo-book/.git
-      
+
       - name: Copy privacy policy to docs content
         run: |
           cp PRIVACY_POLICY.md websites/docs/content/docs/privacy.md
-      
+
       - name: Build Hugo docs site
         run: |
           cd websites/docs
           hugo --minify
-      
-      - name: Deploy to Cloudflare Pages
-        uses: cloudflare/pages-action@v1
+
+      - uses: actions/setup-node@v4
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          projectName: openquester-docs
-          directory: websites/docs/public
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
-          branch: main
-          wranglerVersion: '3'
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install the web project's locked Wrangler CLI
+        working-directory: web
+        run: npm ci --ignore-scripts
+
+      - name: Verify the site and deployment tool
+        run: |
+          test -s websites/docs/public/index.html
+          web/node_modules/.bin/wrangler pages deploy --help
+
+      - name: Deploy to Cloudflare Pages
+        if: github.event_name != 'pull_request'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: web/node_modules/.bin/wrangler pages deploy websites/docs/public --project-name openquester-docs --branch main --commit-dirty=true

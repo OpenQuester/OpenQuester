@@ -126,6 +126,8 @@ test.describe("question content sequence", () => {
     const host = await person(browser, "Host", laptop);
     await signInAsGuest(host.page, "Host");
     const code = await hostGame(host.page, "False start", { packageId: mediaPackageId() });
+    // A fast device clock must not open the buzzer before the server does.
+    await page.clock.install({ time: new Date(Date.now() + 800) });
     await joinByLink(page, code, "Pat", "player");
     await page.getByRole("button", { name: "I'm ready" }).click();
     await expect(dockPhase(page)).toHaveText("Choosing");
@@ -141,8 +143,15 @@ test.describe("question content sequence", () => {
     await expect(dockPhase(page)).toHaveText("Ready to buzz");
     await shot(page, `false-start-${test.info().project.name}`);
 
-    // Once the sequence has played the buzzer opens and the press counts.
-    await buzz(page);
+    // Press on the first ready frame, without Playwright's actionability delay.
+    await page.waitForFunction(() => {
+      const ready = document.querySelector<HTMLButtonElement>(
+        '[data-testid="buzz"]:enabled:not([data-early])',
+      );
+      if (!ready) return false;
+      ready.click();
+      return true;
+    });
     await expect(dockPhase(page)).toHaveText("Answering");
     await host.context.close();
   });

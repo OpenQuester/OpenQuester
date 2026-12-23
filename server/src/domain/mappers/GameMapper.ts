@@ -3,6 +3,8 @@ import { Player } from "domain/entities/game/Player";
 import { AgeRestriction } from "domain/enums/game/AgeRestriction";
 import { GameRedisHashDTO } from "domain/types/dto/game/GameRedisHashDTO";
 import { PlayerDTO } from "domain/types/dto/game/player/PlayerDTO";
+import { PlayerGameStatus } from "domain/types/game/PlayerGameStatus";
+import { PlayerRole } from "domain/types/game/PlayerRole";
 import { asUserId } from "domain/types/ids";
 
 export class GameMapper {
@@ -11,6 +13,9 @@ export class GameMapper {
    * @returns Serialized save-ready Game object for Redis
    */
   public static serializeGameToHash(game: Game): GameRedisHashDTO {
+    const showman = game.players.find(
+      (p) => p.role === PlayerRole.SHOWMAN && p.gameStatus === PlayerGameStatus.IN_GAME && !p.isBanned
+    );
     return {
       id: game.id,
       createdBy: game.createdBy.toString(),
@@ -25,6 +30,7 @@ export class GameMapper {
       roundsCount: game.roundsCount.toString(),
       questionsCount: game.questionsCount.toString(),
       players: JSON.stringify(game.players.map((p) => p.toDTO())),
+      activeShowmanId: showman ? String(showman.meta.id) : "",
       mediaEligiblePlayerIds: JSON.stringify(game.getMediaEligiblePlayerIds()),
       gameState: JSON.stringify(game.gameState),
       settings: JSON.stringify(game.settings)

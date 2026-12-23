@@ -14,6 +14,7 @@ import { ClientResponse } from "domain/enums/ClientResponse";
 import { HttpStatus } from "domain/enums/HttpStatus";
 import { ClientError } from "domain/errors/ClientError";
 import { User } from "infrastructure/database/models/User";
+import { AccountSessions_0_34_7_1794418572618 as AccountSessions } from "infrastructure/database/migrations/0.34.7_AccountSessions_1794418572618";
 import { createHttpTestClient, type HttpTestClient } from "tests/e2e/harness/HttpTestClient";
 import { ServerTestHarness } from "tests/e2e/harness/ServerTestHarness";
 
@@ -47,6 +48,25 @@ describe("Session authentication", () => {
 
   afterAll(async () => {
     await harness?.stop();
+  });
+
+  it("migrates legacy sessions and keeps pre-existing bans revoked after restore", async () => {
+    const runner = harness.dataSource.createQueryRunner();
+    await runner.startTransaction();
+    try {
+      const migration = new AccountSessions();
+      await migration.down(runner);
+      await runner.query('UPDATE "user" SET "is_banned" = true WHERE "id" = $1', [user.id]);
+      await migration.up(runner);
+      const account = await runner.manager.findOneOrFail(User, {
+        select: ["id", "session_version"],
+        where: { id: user.id }
+      });
+      expect(account.session_version).toBe(1);
+    } finally {
+      await runner.rollbackTransaction();
+      await runner.release();
+    }
   });
 
   it("invalidates a session whose user was deleted and keeps serving requests", async () => {
