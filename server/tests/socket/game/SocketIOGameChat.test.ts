@@ -2,6 +2,9 @@ import { type Express } from "express";
 import { container } from "tsyringe";
 import { Repository } from "typeorm";
 
+import { type RealtimeGateway } from "application/ports/realtime/RealtimeGateway";
+import { UserNotificationRoomService } from "application/services/socket/UserNotificationRoomService";
+import { DI_TOKENS } from "shared/di/tokens";
 import { UserService } from "application/services/user/UserService";
 import {
   SocketIOEvents,
@@ -98,6 +101,38 @@ describe("Socket Game Chat Tests", () => {
   });
 
   describe("Chat Functionality", () => {
+    it("keeps shared peer updates when removal from a previous game arrives late", () =>
+      suite.scenario(async (scenario) => {
+        const { gameId, playerSockets, playerUsers } =
+          await utils.setupGameTestEnvironment(userRepo, app, 2, 0);
+        await scenario.assert.waitForActionsComplete({ gameId });
+        const socket = playerSockets[0];
+        const gateway = container.resolve<RealtimeGateway>(DI_TOKENS.RealtimeGateway);
+        const notifications = container.resolve(UserNotificationRoomService);
+        const peerRoom = notifications.getUserNotificationRoom(playerUsers[1].id);
+        const oldGame = "previous-game";
+        gateway.joinRoom(socket.id!, oldGame);
+        expect(
+          await suite.testUtils.waitForCondition(async () =>
+            (await gateway.getRoomSocketIds(oldGame)).includes(socket.id!)
+          )
+        ).toBe(true);
+        expect(await gateway.getRoomSocketIds(peerRoom)).toContain(socket.id);
+
+        await gateway.removeGameAccess({
+          gameId: oldGame,
+          socketId: socket.id!,
+          userId: playerUsers[0].id
+        });
+
+        expect(await gateway.getRoomSocketIds(oldGame)).not.toContain(socket.id);
+        expect(await gateway.getRoomSocketIds(gameId)).toContain(socket.id);
+        expect(await gateway.getRoomSocketIds(peerRoom)).toContain(socket.id);
+        const updated = scenario.waitForEvent(socket, SocketIOUserEvents.USER_CHANGE);
+        await notifications.emitUserChange(await container.resolve(UserService).get(playerUsers[1].id));
+        expect(await updated).toMatchObject({ userData: { id: playerUsers[1].id } });
+      }));
+
     it("revokes game and profile access until explicit readmission on a kicked connection", () =>
       suite.scenario(async (scenario) => {
         const {

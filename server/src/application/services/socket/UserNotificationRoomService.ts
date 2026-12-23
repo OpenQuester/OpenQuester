@@ -31,21 +31,6 @@ export class UserNotificationRoomService {
   }
 
   /**
-   * Subscribe a socket to a user's notification room
-   */
-  public async subscribeToUserNotifications(socketId: string, userId: number): Promise<void> {
-    const roomName = this.getUserNotificationRoom(userId);
-
-    // Works cross-instance via Redis adapter
-    this.realtimeGateway.joinRoom(socketId, roomName);
-
-    this.logger.trace(
-      `Socket ${socketId} subscribed to user ${userId} notifications (room: ${roomName})`,
-      { prefix: LogPrefix.NOTIFICATION }
-    );
-  }
-
-  /**
    * Unsubscribe a socket from a user's notification room
    */
   public async unsubscribeFromUserNotifications(socketId: string, userId: number): Promise<void> {
@@ -87,18 +72,6 @@ export class UserNotificationRoomService {
       `All players in game ${gameId} unsubscribed from user ${userId} notifications (room: ${userRoom})`,
       { prefix: LogPrefix.NOTIFICATION }
     );
-  }
-
-  /**
-   * Subscribe a socket to multiple users' notification rooms (when joining a game)
-   */
-  public async subscribeToMultipleUserNotifications(
-    socketId: string,
-    userIds: number[]
-  ): Promise<void> {
-    for (const userId of userIds) {
-      await this.subscribeToUserNotifications(socketId, userId);
-    }
   }
 
   /**

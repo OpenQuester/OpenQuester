@@ -82,7 +82,7 @@ export class SocketIORealtimeGateway implements RealtimeGateway {
   }
 
   private async removeLocalGameAccess(removal: GameAccessRemoval): Promise<void> {
-    const { gameId, userId, socketId, profileRooms } = removal;
+    const { gameId, userId, socketId } = removal;
     const members = new Set(this.namespace.adapter.rooms.get(gameId));
     if (socketId) {
       members.add(socketId);
@@ -101,9 +101,6 @@ export class SocketIORealtimeGateway implements RealtimeGateway {
         rooms.push(
           ...[...socket.rooms].filter((room) => room.startsWith(USER_NOTIFICATION_ROOM_PREFIX))
         );
-      } else {
-        // Leave the newer game's context and unrelated subscriptions intact.
-        rooms.push(...profileRooms.filter((room) => socket.rooms.has(room)));
       }
       try {
         await Promise.all(rooms.map((room) => socket.leave(room)));
@@ -157,6 +154,21 @@ export class SocketIORealtimeGateway implements RealtimeGateway {
     }
     if (update.gameId !== undefined) {
       socket.gameId = update.gameId;
+    }
+    if (update.profileRooms) {
+      // The new roster owns the subscriptions. A late kick from another
+      // game cannot tell which peers the two games have in common.
+      const required = new Set(update.profileRooms);
+      const changes: (void | Promise<void>)[] = [];
+      for (const room of socket.rooms) {
+        if (room.startsWith(USER_NOTIFICATION_ROOM_PREFIX) && !required.has(room)) {
+          changes.push(socket.leave(room));
+        }
+      }
+      if (required.size > 0) {
+        changes.push(socket.join(update.profileRooms));
+      }
+      Promise.all(changes).catch(() => socket.disconnect(true));
     }
     if (update.mutedUntil !== undefined) {
       socket.mutedUntil = update.mutedUntil;

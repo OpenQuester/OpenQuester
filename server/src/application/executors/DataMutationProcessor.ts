@@ -7,6 +7,7 @@ import { GameLifecycleService } from "application/services/game/GameLifecycleSer
 import { GamePipelineService } from "application/services/pipeline/GamePipelineService";
 import { PlayerGameStatsService } from "application/services/statistics/PlayerGameStatsService";
 import { type Game } from "domain/entities/game/Game";
+import { PlayerGameStatus } from "domain/types/game/PlayerGameStatus";
 import { DataMutationType } from "domain/enums/DataMutationType";
 import { SocketIOGameEvents } from "domain/enums/SocketIOEvents";
 import { UserNotificationRoomService } from "application/services/socket/UserNotificationRoomService";
@@ -105,7 +106,7 @@ export class DataMutationProcessor {
     for (const [userId, socketId] of removals) {
       await this.removeGameAccess(ctx.game, userId, socketId, classified.broadcasts);
     }
-    await this.executeSocketSessionUpdates(classified.socketSessionUpdates);
+    await this.executeSocketSessionUpdates(classified.socketSessionUpdates, ctx.game);
     // TODO: Since player stats updates is DB action - should be done in async to not block websocket event flow
     await this.executePlayerStatsUpdates(classified.playerStatsUpdates);
     await this.executeDisconnectSockets(classified.disconnectSockets);
@@ -210,15 +211,11 @@ export class DataMutationProcessor {
     socketId: string | null,
     broadcasts: BroadcastMutation[]
   ): Promise<void> {
-    const profileRooms = game.players.map((player) =>
-      this.userNotificationRoomService.getUserNotificationRoom(player.meta.id)
-    );
     try {
       await this.realtimeGateway.removeGameAccess({
         gameId: game.id,
         userId,
-        socketId,
-        profileRooms
+        socketId
       });
     } catch (error) {
       if (socketId) {
@@ -289,17 +286,28 @@ export class DataMutationProcessor {
    * `SocketIOGameService.joinPlayerToGame`). By declaring them as mutations
    * the execution is transparent and auditable.
    */
-  private async executeSocketSessionUpdates(updates: UpdateSocketSessionMutation[]): Promise<void> {
+  private async executeSocketSessionUpdates(
+    updates: UpdateSocketSessionMutation[],
+    game: Game
+  ): Promise<void> {
     for (const mutation of updates) {
       try {
         await this.socketUserDataService.update(mutation.socketId, {
           id: mutation.userId,
           gameId: mutation.gameId
         });
+        const userId = Number(mutation.userId);
+        const gameId = mutation.gameId === "null" ? null : mutation.gameId;
+        const profileRooms = gameId
+          ? game.players
+              .filter((p) => p.meta.id !== userId && p.gameStatus === PlayerGameStatus.IN_GAME)
+              .map((p) => this.userNotificationRoomService.getUserNotificationRoom(p.meta.id))
+          : [];
         this.realtimeGateway.updateSocketContext({
           socketId: mutation.socketId,
-          userId: Number(mutation.userId),
-          gameId: mutation.gameId === "null" ? null : mutation.gameId
+          userId,
+          gameId,
+          profileRooms
         });
       } catch (error) {
         // Session updates are best-effort: if they fail the game state is
