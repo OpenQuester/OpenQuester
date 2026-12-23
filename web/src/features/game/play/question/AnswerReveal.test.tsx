@@ -1,13 +1,63 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { GameContext } from "@/features/game/GameContext";
-import { ALICE, question, round, session } from "@/game/fixtures";
+import { ALICE, BOB, question, round, session } from "@/game/fixtures";
 import { createGameStore } from "@/game/store";
+import { i18n, LANGUAGES } from "@/i18n";
 import { AnswerReveal } from "./AnswerReveal";
 import { newQuestion, toUploadQuestion } from "@/features/package-editor/packageDraft";
 import { playableNumericQuestion } from "@/features/package-editor/numericAnswer";
 
-afterEach(cleanup);
+afterEach(async () => {
+  cleanup();
+  await i18n.changeLanguage("en");
+});
+
+describe.each(LANGUAGES)("literal reveal text in $id", ({ id }) => {
+  it.each([
+    ['<points style="x">x</points>', "Kyiv"],
+    ["Київ", '<answers title="changed">Kyiv</answers>'],
+  ])("keeps the submission %s and alias %s as text", async (answerText, alias) => {
+    await i18n.changeLanguage(id);
+    const store = createGameStore();
+    store.setState({
+      session: session({
+        currentRound: round(),
+        questionState: "showing_answer",
+        currentQuestion: null,
+        answerShowData: {
+          answerText: "Київ",
+          rightAnswers: [alias, "Kiev"],
+          answerFiles: null,
+          nextTurnPlayerId: ALICE,
+          answerResult: {
+            player: ALICE,
+            answerType: "correct",
+            result: 100,
+            score: 100,
+            answerText,
+          },
+        },
+      }),
+    });
+    render(
+      <GameContext.Provider
+        value={{ store, myId: BOB, connection: { connected: true, emit: () => {} } }}
+      >
+        <AnswerReveal />
+      </GameContext.Provider>,
+    );
+    const reveal = screen.getByTestId("answer-reveal");
+    expect(reveal).toHaveTextContent(`${alias} · Kiev`);
+    expect(reveal.querySelector('[title="changed"]')).toBeNull();
+    const submission = screen.getByTestId("submitted-answer");
+    expect(submission).toHaveTextContent(answerText);
+    expect(submission.querySelector(".player-name")).toHaveTextContent("user2");
+    expect(screen.getByTestId("reveal-result").querySelector(".font-mono")).toHaveTextContent(
+      "+100",
+    );
+  });
+});
 
 it("shows the projected numeric answer from a rejoined reveal snapshot without old aliases", () => {
   const question = playableNumericQuestion(

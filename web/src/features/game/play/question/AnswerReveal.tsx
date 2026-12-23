@@ -1,7 +1,7 @@
 import { ChoiceMedia } from "./ChoiceMedia";
 import { questionStyles, questionContentLayout } from "./questionStyles";
 import { Trans, useTranslation } from "react-i18next";
-import { PlayerMessage } from "../PlayerName";
+import { PlayerName } from "../PlayerName";
 import { ReportQuestionButton } from "@/features/stats/QuestionReporting";
 import { findPlayer, pointPicture, myRole } from "@/game/selectors";
 import { parsePointAnswer } from "@/game/pointAnswer";
@@ -193,15 +193,18 @@ function RevealedText({
   const { t } = useTranslation();
   const session = useSession();
   const respondent = result ? findPlayer(session, result.player) : undefined;
+  const name = respondent?.meta.username ?? t("roles.player");
+  // Only the locale template should be parsed by Trans. Keep answers in React children.
   return (
     <>
       {answerText && <p className={questionStyles.revealedAnswer}>{answerText}</p>}
       {!!rightAnswers?.length && (
-        <p className="m-0 text-center text-soft">
+        <p className="m-0 text-center text-soft [overflow-wrap:anywhere]">
           <Trans
             i18nKey="reveal.alsoRight"
-            values={{ answers: rightAnswers.join(" · ") }}
-            components={{ answers: <span className="text-success/75" /> }}
+            components={{
+              answers: <span className="text-success/75">{rightAnswers.join(" · ")}</span>,
+            }}
           />
         </p>
       )}
@@ -218,10 +221,12 @@ function RevealedText({
           className="m-0 text-center text-soft [overflow-wrap:anywhere]"
           data-testid="submitted-answer"
         >
-          <PlayerMessage
+          <Trans
             i18nKey="reveal.submitted"
-            name={respondent?.meta.username ?? t("roles.player")}
-            values={{ answer: result.answerText }}
+            components={{
+              player: <PlayerName title={name}>{name}</PlayerName>,
+              answer: <span>{result.answerText}</span>,
+            }}
           />
         </p>
       )}

@@ -596,8 +596,8 @@
     "noSubmissions": "No one submitted an answer.",
     "unresolved": "Some answers have not been judged.",
     "playerFallback": "Player {{id}}",
-    "submitted": "<player>{{name}}</player> answered: “{{answer}}”",
-    "alsoRight": "Also accepted: <answers>{{answers}}</answers>",
+    "submitted": "<player/> answered: “<answer/>”",
+    "alsoRight": "Also accepted: <answers/>",
     "authors": "By {{names}}",
     "sources": "Source: {{list}}"
   },

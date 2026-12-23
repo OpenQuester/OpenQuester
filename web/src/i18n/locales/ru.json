@@ -608,8 +608,8 @@
     "noSubmissions": "Никто не отправил ответ.",
     "unresolved": "Некоторые ответы ещё не оценены.",
     "playerFallback": "Игрок {{id}}",
-    "submitted": "<player>{{name}}</player> ответил(а): «{{answer}}»",
-    "alsoRight": "Также принимается: <answers>{{answers}}</answers>",
+    "submitted": "<player/> ответил(а): «<answer/>»",
+    "alsoRight": "Также принимается: <answers/>",
     "authors": "Автор: {{names}}",
     "sources": "Источник: {{list}}"
   },

@@ -608,8 +608,8 @@
     "noSubmissions": "Ніхто не надіслав відповідь.",
     "unresolved": "Деякі відповіді ще не оцінено.",
     "playerFallback": "Гравець {{id}}",
-    "submitted": "<player>{{name}}</player> відповів(ла): «{{answer}}»",
-    "alsoRight": "Також приймається: <answers>{{answers}}</answers>",
+    "submitted": "<player/> відповів(ла): «<answer/>»",
+    "alsoRight": "Також приймається: <answers/>",
     "authors": "Автор: {{names}}",
     "sources": "Джерело: {{list}}"
   },
