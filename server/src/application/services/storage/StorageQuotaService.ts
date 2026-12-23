@@ -166,7 +166,9 @@ export class StorageQuotaService {
       }
       const size = Math.max(known?.size ?? 0, incoming);
       sizes.set(filename, size);
-      if (incoming > 0) requested.set(filename, incoming);
+      if (incoming > 0) {
+        requested.set(filename, incoming);
+      }
     }
 
     const budget = await this.assertSizesFit(user, fileKinds, sizes, replacePackageId);
@@ -221,8 +223,9 @@ export class StorageQuotaService {
     const kinds = PackageMediaLogic.fileKinds(media);
     const sizes = await this.storageRepository.getSizes([...kinds.keys()]);
     for (const [name, bytes] of requested) {
-      if (!kinds.has(name))
+      if (!kinds.has(name)) {
         throw new ClientError(ClientResponse.INVALID_INPUT, HttpStatus.CONFLICT);
+      }
       sizes.set(name, Math.max(sizes.get(name) ?? 0, bytes));
     }
     const budget = await this.assertSizesFit(user, kinds, sizes, packageId);

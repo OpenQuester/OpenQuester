@@ -50,7 +50,9 @@ export class StorageCleanupService {
   /** Reclaim abandoned uploads in bounded batches, with the same checks as package deletion. */
   public async removeExpiredUploads(): Promise<void> {
     const expired = await this.reservations.releaseExpired();
-    if (expired.length) await this.removeIfUnused(expired);
+    if (expired.length) {
+      await this.removeIfUnused(expired);
+    }
   }
 
   /** Every unused file older than the grace period. */

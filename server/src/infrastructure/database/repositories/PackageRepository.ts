@@ -512,7 +512,9 @@ export class PackageRepository {
         ...answersToSave
       ]);
 
-      if (plan) await this.reservations.reservePackage(plan, transaction);
+      if (plan) {
+        await this.reservations.reservePackage(plan, transaction);
+      }
       return { pack };
     });
   }

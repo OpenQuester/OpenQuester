@@ -250,7 +250,9 @@ export class StorageRepository {
     packageId: number,
     filenames: string[]
   ): Promise<Map<string, number>> {
-    if (!filenames.length) return new Map();
+    if (!filenames.length) {
+      return new Map();
+    }
     const rows = await this.ds
       .getRepository(FileUsage)
       .createQueryBuilder("usage")
