@@ -121,6 +121,21 @@ describe.each(["final-answer-submit", "all-play-answer"] as const)("%s form", (e
     expect(emit).not.toHaveBeenCalled();
   });
 
+  it("waits for the resume timestamp before sending a near-deadline draft", () => {
+    const { emit } = setup(event, true);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "ready" } });
+    const current = useGameStore.getState().session!;
+    const resumed = { ...timer(500), resumedAt: new Date(Date.now() + 250).toISOString() };
+    act(() =>
+      useGameStore.setState({
+        session: { ...current, state: { ...current.state, timer: resumed, isPaused: false } },
+      }),
+    );
+    expect(emit).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(250));
+    expect(emit).toHaveBeenCalledExactlyOnceWith(event, { answerText: "ready" });
+  });
+
   it("keeps text while paused, resumes the countdown and cancels it on unmount", () => {
     const { emit, unmount } = setup(event, true);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "not sent yet" } });
