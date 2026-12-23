@@ -228,14 +228,14 @@ export class UserService {
    */
   public async delete(userId: userId) {
     const result = await this._performDelete(userId);
-    await this.revokeSocket(userId);
+    await this.revokeSocket(userId, "moderation");
 
     return result;
   }
 
   public async ban(userId: userId) {
     await this.userRepository.ban(userId);
-    await this.revokeSocket(userId);
+    await this.revokeSocket(userId, "moderation");
   }
 
   public async unban(userId: userId) {
@@ -367,7 +367,7 @@ export class UserService {
     return permissions;
   }
 
-  public async revokeSocket(userId: number): Promise<void> {
+  public async revokeSocket(userId: number, reason: "replacement" | "moderation"): Promise<void> {
     const binding = await this.socketUserDataService.revoke(userId);
     if (!binding) {
       return;
@@ -380,7 +380,7 @@ export class UserService {
     if (binding.gameId) {
       const action: GameAction = {
         id: ValueUtils.generateUUID(),
-        type: GameActionType.LEAVE,
+        type: reason === "replacement" ? GameActionType.DISCONNECT : GameActionType.LEAVE,
         gameId: binding.gameId,
         playerId: userId,
         socketId,

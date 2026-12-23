@@ -99,7 +99,7 @@ export class AuthRestApiController {
 
     const userId = req.auth!.userId; // Null safety approved by auth middleware
 
-    await this.userService.revokeSocket(userId);
+    await this.userService.revokeSocket(userId, "replacement");
     const mutedUntil = await this.userService.getActiveMutedUntil(asUserId(userId));
 
     await this.socketUserDataService.set(authDTO.socketId, {
