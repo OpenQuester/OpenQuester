@@ -155,7 +155,7 @@ export async function seedPackage(base, title = "Demo: every question type") {
   const res = await fetch(`${base}/v1/packages`, {
     method: "POST",
     headers: { "content-type": "application/json", cookie },
-    body: JSON.stringify({ content: demoPackage(title, md5) }),
+    body: JSON.stringify({ content: demoPackage(title, md5), fileSizes: { [md5]: png.length } }),
   });
   if (!res.ok) throw new Error(`package upload failed: ${res.status} ${await res.text()}`);
   return finishPackage(base, cookie, title, await res.json(), {
@@ -196,6 +196,7 @@ export async function seedBigPackage(base, title = "Big board") {
     method: "POST",
     headers: { "content-type": "application/json", cookie },
     body: JSON.stringify({
+      fileSizes: { [brokenMd5]: broken.length },
       content: {
         title,
         language: "en",
@@ -347,6 +348,9 @@ export async function seedMediaPackage(base, title = "Media check") {
     method: "POST",
     headers: { "content-type": "application/json", cookie },
     body: JSON.stringify({
+      fileSizes: Object.fromEntries(
+        Object.entries(files).map(([hash, file]) => [hash, file.body.length]),
+      ),
       content: {
         title,
         language: "en",

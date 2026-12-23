@@ -160,6 +160,7 @@ export enum ClientResponse {
   STORAGE_FILE_TOO_LARGE = "storage_file_too_large",
   STORAGE_PACKAGE_TOO_LARGE = "storage_package_too_large",
   STORAGE_QUOTA_EXCEEDED = "storage_quota_exceeded",
+  UPLOADS_PENDING = "uploads_pending",
   STORAGE_FULL = "storage_full",
   STORAGE_SIGN_IN_TO_UPLOAD = "storage_sign_in_to_upload",
   STORAGE_SIGN_IN_TO_READ = "storage_sign_in_to_read",

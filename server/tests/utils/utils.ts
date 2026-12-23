@@ -1,3 +1,4 @@
+import { UploadReservation } from "infrastructure/database/models/UploadReservation";
 import { StorageLimit } from "infrastructure/database/models/StorageLimit";
 import { QuestionReport } from "infrastructure/database/models/report/QuestionReport";
 import { DataSource, DataSourceOptions } from "typeorm";
@@ -142,6 +143,7 @@ export function createTestAppDataSource() {
       GameStatistics,
       PlayerGameStats,
       StorageLimit,
+      UploadReservation,
       QuestionReport
     ],
     migrations: [],

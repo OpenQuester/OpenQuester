@@ -1,13 +1,12 @@
 import { inject, singleton } from "tsyringe";
 
 import { DI_TOKENS } from "shared/di/tokens";
-import { PackageStorageService } from "application/services/package/PackageStorageService";
+import { UploadLinkService } from "application/services/storage/UploadLinkService";
 import {
   PackageUploadRefreshGate,
   UPLOAD_CHECK_BUDGET_MS
 } from "application/services/package/PackageUploadRefreshGate";
 import { StorageQuotaService } from "application/services/storage/StorageQuotaService";
-import { UPLOAD_PACKAGE_LINKS_EXPIRES_IN } from "domain/constants/storage";
 import { ClientResponse } from "domain/enums/ClientResponse";
 import { HttpStatus } from "domain/enums/HttpStatus";
 import { PackageUploadStatus } from "domain/enums/package/PackageUploadStatus";
@@ -16,6 +15,8 @@ import { PackageUploadCheckDeferredError } from "domain/errors/PackageUploadChec
 import { type PackageUploadStateDTO } from "domain/types/dto/package/PackageUploadStateDTO";
 import { type StorageFilename } from "domain/types/file/FileLocation";
 import { PackageRepository } from "infrastructure/database/repositories/PackageRepository";
+import { type User } from "infrastructure/database/models/User";
+import { UploadReservationRepository } from "infrastructure/database/repositories/UploadReservationRepository";
 import { StorageRepository } from "infrastructure/database/repositories/StorageRepository";
 import type { Package } from "infrastructure/database/models/package/Package";
 import { StorageUtils } from "infrastructure/utils/StorageUtils";
@@ -49,7 +50,8 @@ export class PackageUploadService {
     private readonly packageRepository: PackageRepository,
     private readonly storageRepository: StorageRepository,
     private readonly storageQuotaService: StorageQuotaService,
-    private readonly packageStorageService: PackageStorageService,
+    private readonly uploadLinks: UploadLinkService,
+    private readonly reservations: UploadReservationRepository,
     private readonly refreshGate: PackageUploadRefreshGate,
     @inject(DI_TOKENS.Logger) private readonly logger: ILogger
   ) {
@@ -79,12 +81,17 @@ export class PackageUploadService {
   }
 
   /** Reuse the version read during authorization and verify it again before returning links. */
-  public async getState(version: UploadVersion): Promise<PackageUploadStateDTO> {
+  public async getState(version: UploadVersion, owner: User): Promise<PackageUploadStateDTO> {
     const check = await this.checkUpload(version);
-    const links = await this.packageStorageService.generateUploadLinks(
-      check.pending,
-      UPLOAD_PACKAGE_LINKS_EXPIRES_IN
-    );
+    const missing = distinctHashes(check.pending);
+    const sizes = await this.storageRepository.getUploadSizes(version.id, missing);
+    let links: Record<string, string> = {};
+    if (sizes.size) {
+      const media = await this.packageRepository.getPackageMedia(version.id);
+      const plan = await this.storageQuotaService.planResume(owner, media, version.id, sizes);
+      await this.reservations.reservePackage(plan);
+      links = await this.uploadLinks.sign(plan);
+    }
     await this.assertUploadVersion(version.id, version.upload_started_at?.getTime() ?? null);
 
     return {
@@ -92,7 +99,7 @@ export class PackageUploadService {
       status: check.status,
       totalFiles: check.totalFiles,
       uploadedFiles: check.totalFiles - check.pending.length,
-      missing: Object.keys(links),
+      missing,
       ...(check.unchecked.length > 0 && { unchecked: check.unchecked }),
       uploadLinks: links
     };

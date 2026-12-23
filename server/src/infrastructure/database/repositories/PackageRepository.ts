@@ -9,7 +9,8 @@ import { type PackageFileDTO } from "domain/types/dto/package/PackageFileDTO";
 import { PackageUploadStatus } from "domain/enums/package/PackageUploadStatus";
 import { ClientError } from "domain/errors/ClientError";
 import { ServerError } from "domain/errors/ServerError";
-import { FileDTO } from "domain/types/dto/file/FileDTO";
+import { type UploadPlan } from "domain/types/storage/StorageTypes";
+import { UploadReservationRepository } from "infrastructure/database/repositories/UploadReservationRepository";
 import { PackageDTO } from "domain/types/dto/package/PackageDTO";
 import { PackageSearchOpts } from "domain/types/pagination/package/PackageSearchOpts";
 import { PaginatedResult } from "domain/types/pagination/PaginatedResult";
@@ -51,7 +52,8 @@ export class PackageRepository {
     @inject(DI_TOKENS.TypeORMPackageRepository)
     private readonly repository: Repository<Package>,
     private readonly packageTagRepository: PackageTagRepository,
-    private readonly fileRepository: FileRepository
+    private readonly fileRepository: FileRepository,
+    private readonly reservations: UploadReservationRepository
   ) {
     //
   }
@@ -158,7 +160,7 @@ export class PackageRepository {
    * Creates package and all related data (rounds, themes etc.) in one transaction
    * @param packageData Full package data with rounds and other
    * @param author Package author, typically current user
-   * @returns Package data and files, which can be used for links generation
+   * @returns The saved package after committing its file references and upload budget
    */
   /**
    * Creates a package, or with `replaceId` replaces the content of that package
@@ -169,10 +171,10 @@ export class PackageRepository {
     packageData: PackageDTO,
     author: User,
     replaceId?: number,
-    sourceHash?: string | null
+    sourceHash?: string | null,
+    plan?: UploadPlan
   ): Promise<{
     pack: Package;
-    files: FileDTO[];
   }> {
     // Allocate each object once, even if a package displays it in many places.
     const digests = [...PackageMediaLogic.collectFiles(packageData).keys()].sort();
@@ -258,7 +260,11 @@ export class PackageRepository {
       await transaction.save(pack);
 
       const fileUsagesToSave = [...media.values()].map((file) =>
-        transaction.create(FileUsage, { file, package: pack })
+        transaction.create(FileUsage, {
+          file,
+          package: pack,
+          upload_size: plan?.sizes.get(file.filename) ?? null
+        })
       );
 
       // Arrays for bulk upload
@@ -506,7 +512,10 @@ export class PackageRepository {
         ...answersToSave
       ]);
 
-      return { pack, files };
+      if (plan) {
+        await this.reservations.reservePackage(plan, transaction);
+      }
+      return { pack };
     });
   }
 

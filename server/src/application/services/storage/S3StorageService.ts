@@ -4,28 +4,19 @@ import { inject, singleton } from "tsyringe";
 
 import { DI_TOKENS } from "shared/di/tokens";
 import { StorageCleanupService } from "application/services/storage/StorageCleanupService";
-import { FileService } from "application/services/file/FileService";
-import { FileUsageService } from "application/services/file/FileUsageService";
 import { UserService } from "application/services/user/UserService";
-import { UPLOAD_FILE_LINK_EXPIRES_IN } from "domain/constants/storage";
 import { ClientResponse } from "domain/enums/ClientResponse";
-import { FileSource } from "domain/enums/file/FileSource";
 import { HttpStatus } from "domain/enums/HttpStatus";
 import { Permissions } from "domain/enums/Permissions";
 import { ClientError } from "domain/errors/ClientError";
-import { FileDTO } from "domain/types/dto/file/FileDTO";
 import type { S3Context } from "domain/types/file/S3Context";
-import { type File } from "infrastructure/database/models/File";
-import { type Package } from "infrastructure/database/models/package/Package";
 import { Permission } from "infrastructure/database/models/Permission";
-import { type User } from "infrastructure/database/models/User";
 import { ILogger } from "shared/logging/ILogger";
 import { LogPrefix } from "shared/logging/LogPrefix";
 import { S3FileUrlBuilder } from "infrastructure/storage/S3FileUrlBuilder";
 import { DependencyService } from "application/services/dependency/DependencyService";
 import { type ObjectStorage } from "shared/storage/ObjectStorage";
 import { StorageUtils } from "infrastructure/utils/StorageUtils";
-import { mediaDigest } from "domain/utils/mediaDigest";
 
 /**
  * Service for S3-compatible object storage operations.
@@ -35,8 +26,6 @@ export class S3StorageService {
   constructor(
     @inject(DI_TOKENS.S3Context) private readonly s3Context: S3Context,
     @inject(DI_TOKENS.ObjectStorage) private readonly objectStorage: ObjectStorage,
-    private readonly fileService: FileService,
-    private readonly fileUsageService: FileUsageService,
     private readonly userService: UserService,
     private readonly dependencyService: DependencyService,
     private readonly cleanup: StorageCleanupService,
@@ -52,22 +41,6 @@ export class S3StorageService {
    */
   public getIgnoredCleanupFolder(): string {
     return this.objectStorage.getIgnoredCleanupFolder();
-  }
-
-  public async generatePresignedUrl(
-    type: "PUT" | "GET",
-    bucket: string,
-    filenameWithPath: string,
-    expiresInSeconds: number,
-    filename: string
-  ) {
-    return this.objectStorage.generatePresignedUrl({
-      operation: type,
-      bucket,
-      key: filenameWithPath,
-      expiresInSeconds,
-      contentMd5Hex: type === "PUT" ? filename : undefined
-    });
   }
 
   /** Scheme, host and port that public file links point at */
@@ -157,62 +130,6 @@ export class S3StorageService {
           resolve(false);
         });
     });
-  }
-
-  public async upload(filename: string, expiresIn: number = UPLOAD_FILE_LINK_EXPIRES_IN) {
-    return this.performFileUpload(filename, expiresIn);
-  }
-
-  public async generatePresignedUrls(
-    files: FileDTO[],
-    expiresIn: number = UPLOAD_FILE_LINK_EXPIRES_IN
-  ) {
-    const links: Record<string, string> = {};
-
-    for (const file of files) {
-      const filename = mediaDigest(file.filename);
-
-      links[filename] = await this.generatePresignedUrl(
-        "PUT",
-        this.s3Context.bucket,
-        StorageUtils.parseFilePath(filename),
-        expiresIn,
-        filename
-      );
-    }
-
-    return links;
-  }
-
-  public async performFileUpload(
-    filename: string,
-    expiresIn: number,
-    source?: FileSource,
-    user?: User,
-    pack?: Package
-  ) {
-    if (!source) {
-      source = FileSource.S3;
-    }
-
-    filename = mediaDigest(filename);
-    const filenameWithPath = StorageUtils.parseFilePath(filename);
-
-    const link = await this.generatePresignedUrl(
-      "PUT",
-      this.s3Context.bucket,
-      filenameWithPath,
-      expiresIn,
-      filename
-    );
-
-    const file = await this._writeFile(StorageUtils.getFilePath(filename), filename, source);
-
-    if (user || pack) {
-      await this._writeUsage(file, user, pack);
-    }
-
-    return link;
   }
 
   /** A filename can identify multiple avatars. Only detach an authorized, unambiguous owner. */
@@ -368,14 +285,6 @@ export class S3StorageService {
         errorCount: totalErrors
       }
     );
-  }
-
-  private async _writeUsage(file: File, user?: User, pack?: Package) {
-    return this.fileUsageService.writeUsage(file, user, pack);
-  }
-
-  private async _writeFile(path: string, filename: string, source: FileSource) {
-    return this.fileService.writeFile(path, filename, source);
   }
 
   /**

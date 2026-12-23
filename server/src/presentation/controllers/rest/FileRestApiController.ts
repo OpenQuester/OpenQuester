@@ -9,7 +9,7 @@ import { ClientResponse } from "domain/enums/ClientResponse";
 import { HttpStatus } from "domain/enums/HttpStatus";
 import { asyncHandler } from "presentation/middleware/asyncHandlerMiddleware";
 import { RequestDataValidator } from "presentation/schemes/RequestDataValidator";
-import { filenameScheme } from "presentation/schemes/file/fileSchemes";
+import { filenameScheme, uploadSizeScheme } from "presentation/schemes/file/fileSchemes";
 
 /** Same cap as the web package editor: larger files are never proxied through the API. */
 const MAX_PROXIED_FILE_BYTES = 100 * 1024 * 1024;
@@ -96,7 +96,15 @@ export class FileRestApiController {
 
     const validatedData = this._validateParamsFilename(req);
 
-    const url = await this.fileStorageService.upload(validatedData.filename);
+    const { size } = new RequestDataValidator<{ size: number }>(
+      req.body,
+      uploadSizeScheme
+    ).validate();
+    const url = await this.fileStorageService.upload(
+      validatedData.filename,
+      size,
+      req.session.userId
+    );
     res.send({ url });
   };
 

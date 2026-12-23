@@ -4,6 +4,7 @@ import { DI_TOKENS } from "shared/di/tokens";
 import { mediaDigest } from "domain/utils/mediaDigest";
 import { PackageStorageService } from "application/services/package/PackageStorageService";
 import { type GuestCleanupBatch } from "domain/types/storage/GuestCleanupTypes";
+import { UploadReservationRepository } from "infrastructure/database/repositories/UploadReservationRepository";
 import { StorageRepository } from "infrastructure/database/repositories/StorageRepository";
 import { type ILogger } from "shared/logging/ILogger";
 import { LogPrefix } from "shared/logging/LogPrefix";
@@ -20,6 +21,7 @@ export const UNUSED_FILE_GRACE_MS = 24 * 60 * 60 * 1000;
 export class StorageCleanupService {
   constructor(
     private readonly storageRepository: StorageRepository,
+    private readonly reservations: UploadReservationRepository,
     private readonly packageStorageService: PackageStorageService,
     private readonly packageStore: PackageStore,
     @inject(DI_TOKENS.Logger) private readonly logger: ILogger
@@ -42,6 +44,14 @@ export class StorageCleanupService {
       });
 
       return [];
+    }
+  }
+
+  /** Reclaim abandoned uploads in bounded batches, with the same checks as package deletion. */
+  public async removeExpiredUploads(): Promise<void> {
+    const expired = await this.reservations.releaseExpired();
+    if (expired.length) {
+      await this.removeIfUnused(expired);
     }
   }
 

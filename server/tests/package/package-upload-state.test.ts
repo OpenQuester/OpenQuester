@@ -12,6 +12,7 @@ import {
 import { container } from "tsyringe";
 import { type DataSource, type Repository } from "typeorm";
 
+import { StorageCleanupService } from "application/services/storage/StorageCleanupService";
 import { PackageUploadCheckJob } from "application/jobs/PackageUploadCheckJob";
 import { PackageUploadRefreshGate } from "application/services/package/PackageUploadRefreshGate";
 import { PackageUploadService } from "application/services/package/PackageUploadService";
@@ -105,8 +106,11 @@ describe("Package upload state", () => {
     return data;
   }
 
-  const createGame = (cookie: string, packageId: number) =>
-    http.post("/v1/games").set("Cookie", cookie).send({
+  // These race tests await a second HTTP request inside the first one.
+  const nestedRequestClient = () => createHttpTestClient(harness.serverUrl, 4_000);
+
+  const createGame = (cookie: string, packageId: number, client = http) =>
+    client.post("/v1/games").set("Cookie", cookie).send({
       title: "Upload state game",
       packageId,
       isPrivate: false,
@@ -120,7 +124,7 @@ describe("Package upload state", () => {
     const created = await http
       .post("/v1/packages")
       .set("Cookie", cookie)
-      .send({ content: packageWith(user, files) });
+      .send({ content: packageWith(user, files), fileSizes: { [files[0]]: 100, [files[1]]: 100 } });
     expect(created.status).toBe(200);
     expect(created.body.uploadStatus).toBe("uploading");
     const id = created.body.id as number;
@@ -148,8 +152,14 @@ describe("Package upload state", () => {
 
     const head = jest.mocked(container.resolve(S3ObjectStorage).headObject);
     head.mockClear();
-    const deferred = await http.get(`/v1/packages/${id}/upload`).set("Cookie", cookie);
+    const origin = "http://localhost:5173";
+    const deferred = await http
+      .get(`/v1/packages/${id}/upload`)
+      .set("Origin", origin)
+      .set("Cookie", cookie);
     expect(deferred.status).toBe(429);
+    expect(deferred.headers["access-control-allow-origin"]).toBe(origin);
+    expect(deferred.headers["access-control-expose-headers"]).toMatch(/\bretry-after\b/i);
     expect(deferred.headers["retry-after"]).toBe("2");
     expect(head).not.toHaveBeenCalled();
   });
@@ -163,7 +173,10 @@ describe("Package upload state", () => {
     const created = await http
       .post("/v1/packages")
       .set("Cookie", cookie)
-      .send({ content: packageWith(user, [filename, filename, hash]) })
+      .send({
+        content: packageWith(user, [filename, filename, hash]),
+        fileSizes: { [filename]: 100 }
+      })
       .expect(200);
     expect(sign).toHaveBeenCalledTimes(1);
     expect(sign.mock.calls[0][0].key).toBe(`b/bb/${hash}`);
@@ -542,7 +555,7 @@ describe("Package upload state", () => {
     content.logo = { file: { ...file.file, md5: mediaName(1) } };
     await expect(
       container.resolve(StorageQuotaService).assertPackageFits(user, content, undefined)
-    ).resolves.toEqual(new Map());
+    ).resolves.toMatchObject({ sizes: new Map() });
     content.logo.file.md5 = mediaName(1_001);
     const { author: _author, createdAt: _createdAt, ...packageInput } = content;
     const body = JSON.stringify({ content: packageInput });
@@ -634,6 +647,7 @@ describe("Package upload state", () => {
       container.resolve<ILogger>(DI_TOKENS.Logger),
       container.resolve(PackageUploadService),
       container.resolve(RedisService),
+      container.resolve(StorageCleanupService),
       "0 */5 * * * *"
     );
     await job.execute();
@@ -656,6 +670,7 @@ describe("Package upload state", () => {
       container.resolve<ILogger>(DI_TOKENS.Logger),
       uploads,
       container.resolve(RedisService),
+      container.resolve(StorageCleanupService),
       "0 */5 * * * *"
     );
     await job.execute();
@@ -708,7 +723,7 @@ describe("Package upload state", () => {
       return { size: 100 };
     });
 
-    const staleCheck = await http
+    const staleCheck = await nestedRequestClient()
       .get(`/v1/packages/${created.body.id}/upload`)
       .set("Cookie", cookie);
     // A failed assertion in a HEAD mock would be caught as a storage outage.
@@ -805,7 +820,7 @@ describe("Package upload state", () => {
       expect(replaced.status).toBe(200);
       expect(replaced.body.uploadStatus).toBe("uploading");
     });
-    const game = await createGame(cookie, created.body.id);
+    const game = await createGame(cookie, created.body.id, nestedRequestClient());
     expect(game.status).toBe(409);
   });
 });

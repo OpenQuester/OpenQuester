@@ -98,6 +98,7 @@ export class PackageRestApiController {
       return res.status(HttpStatus.OK).send(data);
     } catch (error) {
       if (error instanceof PackageUploadCheckDeferredError) {
+        res.append("Access-Control-Expose-Headers", "Retry-After");
         res.set("Retry-After", String(PackageUploadCheckDeferredError.retryAfterSeconds));
       }
       throw error;

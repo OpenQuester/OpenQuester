@@ -169,7 +169,8 @@
         }
       },
       "post": {
-        "summary": "Get link to upload file on server",
+        "summary": "Reserve a standalone image upload",
+        "description": "Requires a session, including for guests. The signed PUT requires the exact declared Content-Length, Content-MD5 and If-None-Match: *. A successful PUT does not update the avatar.",
         "tags": [
           "Files"
         ],
@@ -183,9 +184,27 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["size"],
+                "properties": {
+                  "size": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Exact number of encoded bytes to upload"
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": "Get link that allows you to put the file",
+            "description": "A link bound to the admitted digest and byte length",
             "content": {
               "application/json": {
                 "schema": {
@@ -195,11 +214,41 @@
             }
           },
           "400": {
-            "description": "Bad filename",
+            "description": "Invalid digest or missing or invalid byte length",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BadFilenameResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The image or account quota would be exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many unexpired uploads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "The storage bucket would exceed its admission limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneralErrorResponse"
                 }
               }
             }
@@ -358,7 +407,7 @@
     },
     "/v1/packages": {
       "post": {
-        "summary": "Get upload links for every file in `content.json`",
+        "summary": "Save a package and reserve uploads for sized media",
         "tags": [
           "Packages"
         ],
@@ -406,6 +455,14 @@
                     }
                   }
                 }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many outstanding upload reservations",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/GeneralErrorResponse" }
               }
             }
           },
@@ -641,7 +698,7 @@
         }
       },
       "put": {
-        "summary": "Replace a package's content (author or edit_package permission); returns upload links for its files",
+        "summary": "Replace package content and reserve uploads for sized media",
         "tags": [
           "Packages"
         ],
@@ -695,6 +752,14 @@
                     }
                   }
                 }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many outstanding upload reservations",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/GeneralErrorResponse" }
               }
             }
           },
@@ -788,7 +853,7 @@
     "/v1/packages/{id}/upload": {
       "get": {
         "summary": "Upload state of a package's media",
-        "description": "For the package author or a user with edit_package. Checks unconfirmed media within the shared verification limits and returns fresh upload links for unconfirmed files. Marks the package ready once every file is confirmed and measured storage quotas pass.",
+        "description": "For the package author or a user with edit_package. Checks unconfirmed media within the shared verification limits and renews links only for pending files with a positive declared size. Marks the package ready once every file is confirmed and measured storage quotas pass.",
         "tags": [
           "Packages"
         ],
@@ -862,7 +927,7 @@
             }
           },
           "429": {
-            "description": "An upload check is active or cooling down for this package, or its content changed during the check.",
+            "description": "An upload check is active or cooling down, the content changed, or the account has too many outstanding uploads. Only transient check failures include Retry-After.",
             "headers": {
               "Retry-After": {
                 "schema": { "type": "integer", "example": 2 }
@@ -3644,7 +3709,7 @@
           },
           "fileSizes": {
             "type": "object",
-            "description": "Bytes of each media file, keyed by MD5. Checked against the uploader's storage limits before any upload link is issued; files already stored use their recorded size.",
+            "description": "Exact lengths keyed by MD5. Only positive lengths can receive a signed PUT. Missing or zero sizes can reference existing objects but cannot authorize a new upload.",
             "propertyNames": {
               "$ref": "#/components/schemas/MediaFilename"
             },
@@ -4963,7 +5028,7 @@
             },
             "examples": [
               {
-                "uniqueIdentifier": "https://example.com/upload/file.jpg"
+                "d41d8cd98f00b204e9800998ecf8427e": "https://example.com/upload/file.jpg"
               }
             ]
           },
@@ -11744,7 +11809,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "A fresh presigned PUT link per missing MD5"
+            "description": "Length-bound PUT links for the subset of missing files with a size declared on this package version."
           }
         },
         "required": [
