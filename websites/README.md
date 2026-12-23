@@ -138,6 +138,7 @@ Both sites deploy automatically via GitHub Actions to Cloudflare Pages:
 1. **openquester-docs** → `docs.openquester.app`
    - Deploys on changes to: `PRIVACY_POLICY.md`, `websites/docs/`, `server/docs/`
    - Workflow: `.github/workflows/deploy-docs.yml`
+   - Pull requests build Hugo and check the Wrangler CLI pinned by `web/package-lock.json`. Only pushes to main and manual runs publish the site.
 
 2. **openquester-landing** → `web.openquester.app`
    - Deploys on changes to: `websites/landing/`
