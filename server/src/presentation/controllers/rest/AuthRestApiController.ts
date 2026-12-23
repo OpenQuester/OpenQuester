@@ -14,7 +14,6 @@ import { HttpStatus } from "domain/enums/HttpStatus";
 import { ServerResponse } from "domain/enums/ServerResponse";
 import { ClientError } from "domain/errors/ClientError";
 import { ServerError } from "domain/errors/ServerError";
-import { type DiscordProfile } from "domain/types/discord/DiscordProfile";
 import {
   type AuthSettingsDTO,
   type OauthProviderSettingsDTO
@@ -258,18 +257,10 @@ export class AuthRestApiController {
   };
 
   private async getDiscordUser(authData: Oauth2LoginDTO): Promise<UserDTO> {
-    const discordUser = await this.discordAuthService.getCurrentUser(
-      authData.tokenSchema ? `${authData.tokenSchema} ${authData.token}` : authData.token
+    const profileData = await this.discordAuthService.getCurrentUser(
+      authData.token,
+      authData.tokenSchema
     );
-
-    // Parse Discord response
-    let profileData: DiscordProfile;
-    try {
-      profileData = JSON.parse(discordUser);
-    } catch {
-      throw new ClientError(ClientResponse.CANNOT_PARSE_USER_DATA);
-    }
-
     const profile = new RequestDataValidator<DiscordProfileDTO>(
       profileData,
       Joi.object({

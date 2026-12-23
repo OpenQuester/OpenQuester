@@ -8,6 +8,7 @@ import {
   DISCORD_STARTUP_REQUEST_TIMEOUT_MS
 } from "domain/constants/discord";
 import { type DiscordCommand, type DiscordCommandInput } from "domain/types/discord/DiscordCommand";
+import { type DiscordProfile } from "domain/types/discord/DiscordProfile";
 import { type DiscordToken } from "domain/types/discord/DiscordToken";
 import { type Environment } from "shared/config/Environment";
 import { DI_TOKENS } from "shared/di/tokens";
@@ -15,6 +16,14 @@ import { DI_TOKENS } from "shared/di/tokens";
 /** `GET /applications/{id}/activity-instances/{instanceId}`, the fields we read */
 interface DiscordActivityInstanceResponse {
   users?: string[];
+}
+
+/** Fields used to bind a Discord OAuth grant to the application and account. */
+interface DiscordAuthorization {
+  application?: { id?: string };
+  scopes?: string[];
+  expires?: string;
+  user?: { id?: string };
 }
 
 /** Token endpoint answer: a token, or an OAuth2 error */
@@ -121,18 +130,32 @@ export class DiscordApiClient {
     }
   }
 
-  /** Raw body of `GET /users/@me` for the given Authorization header value */
-  public async getCurrentUser(authorization: string): Promise<string> {
-    const response = await fetch(`${this.env.DISCORD_API_URL}/users/@me`, {
+  public getAuthorization(authorization: string): Promise<DiscordAuthorization> {
+    return this.getUserResource("/oauth2/@me", authorization);
+  }
+
+  public getCurrentUser(authorization: string): Promise<DiscordProfile> {
+    return this.getUserResource("/users/@me", authorization);
+  }
+
+  private async getUserResource<T>(
+    path: "/oauth2/@me" | "/users/@me",
+    authorization: string
+  ): Promise<T> {
+    const response = await fetch(`${this.env.DISCORD_API_URL}${path}`, {
       headers: { authorization },
+      redirect: "error",
       signal: AbortSignal.timeout(DISCORD_REQUEST_TIMEOUT_MS)
     });
 
     if (!response.ok) {
       throw new ClientError(ClientResponse.DISCORD_TOKEN_REJECTED, HttpStatus.UNAUTHORIZED);
     }
-
-    return response.text();
+    try {
+      return (await response.json()) as T;
+    } catch {
+      throw new ClientError(ClientResponse.DISCORD_TOKEN_REJECTED, HttpStatus.UNAUTHORIZED);
+    }
   }
 
   /**

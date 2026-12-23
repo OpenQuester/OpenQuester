@@ -1,4 +1,13 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, jest } from "@jest/globals";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest
+} from "@jest/globals";
 import { type Repository } from "typeorm";
 
 import { container } from "tsyringe";
@@ -23,6 +32,23 @@ const ACCESS_TOKEN = "discord-access-token";
 const BOT_TOKEN = "activity-bot-token";
 const INSTANCE_ID = "i-1234567890-gc-555-666";
 const DISCORD_USER = { id: "424242", username: "discord_pilot", avatar: null, email: null };
+const rejectedAuthorizations = [
+  { reason: "another application", authorization: { application: { id: "987654321" } } },
+  { reason: "missing application", authorization: { application: null } },
+  { reason: "missing identify", authorization: { scopes: ["email"] } },
+  { reason: "malformed scopes", authorization: { scopes: "identify" } },
+  { reason: "mixed scope types", authorization: { scopes: ["identify", null] } },
+  { reason: "expired token", authorization: { expires: "2020-01-23T02:33:17.017000+00:00" } },
+  { reason: "invalid expiry", authorization: { expires: "never" } },
+  { reason: "missing user", authorization: { user: null } },
+  { reason: "different user", authorization: { user: { id: "987" } } }
+].map(({ reason, authorization }, index) => ({
+  reason,
+  authorization,
+  user: DISCORD_USER,
+  code: `bad-code-${index}`,
+  accessToken: `bad-token-${index}`
+}));
 const ACTIVITY_ORIGIN = `https://${CLIENT_ID}.discordsays.com`;
 /**
  * People who can open the Activity; each signs in with the code `code-{name}`.
@@ -72,11 +98,14 @@ describe("Discord Activity", () => {
       code: GOOD_CODE,
       accessToken: ACCESS_TOKEN,
       user: DISCORD_USER,
-      others: CALL_MEMBERS.map((name) => ({
-        code: `code-${name}`,
-        accessToken: `token-${name}`,
-        user: { id: discordIdOf(name), username: name, avatar: null, email: null }
-      })),
+      others: [
+        ...rejectedAuthorizations,
+        ...CALL_MEMBERS.map((name) => ({
+          code: `code-${name}`,
+          accessToken: `token-${name}`,
+          user: { id: discordIdOf(name), username: name, avatar: null, email: null }
+        }))
+      ],
       botToken: BOT_TOKEN,
       instances: {
         [INSTANCE_ID]: CALL_MEMBERS.filter((name) => name !== "outsider").map(discordIdOf)
@@ -88,8 +117,11 @@ describe("Discord Activity", () => {
     process.env.DISCORD_BOT_TOKEN = BOT_TOKEN;
 
     harness = await ServerTestHarness.start({ apiPort: 0 });
-    http = createHttpTestClient(harness.serverUrl);
     userRepo = harness.dataSource.getRepository<User>("User");
+  });
+
+  beforeEach(() => {
+    http = createHttpTestClient(harness.serverUrl);
   });
 
   afterEach(async () => {
@@ -264,6 +296,50 @@ describe("Discord Activity", () => {
       expect(res.status).toBe(401);
       expect(res.body.error).toBe("Discord did not accept the sign-in code (invalid_grant)");
       expect(res.headers["set-cookie"]).toBeUndefined();
+    });
+
+    const websiteLogin = (token: string, tokenSchema: string | null = "Bearer") =>
+      http.post("/v1/auth/oauth2").send({ oauthProvider: "discord", tokenSchema, token });
+
+    it("signs the same identity into the website and Activity with the intended client", async () => {
+      const raw = await websiteLogin(ACCESS_TOKEN).expect(200);
+      const activity = await activityLogin();
+      expect(activity.status).toBe(200);
+      expect(raw.body.id).toBe(activity.body.user.id);
+      const me = await http
+        .get("/v1/me")
+        .set("Cookie", sessionCookie(raw.headers["set-cookie"]).split(";")[0])
+        .expect(200);
+      expect(me.body.discordId).toBe(DISCORD_USER.id);
+      await websiteLogin(`Bearer ${ACCESS_TOKEN}`, null).expect(200);
+    });
+
+    it.each(rejectedAuthorizations)(
+      "refuses $reason on both login paths",
+      async ({ accessToken, code }) => {
+        const raw = await websiteLogin(accessToken);
+        const activity = await activityLogin(code);
+        for (const result of [raw, activity]) {
+          expect(result.status).toBe(401);
+          expect(result.headers["set-cookie"]).toBeUndefined();
+          expect(JSON.stringify(result.body)).not.toContain(accessToken);
+        }
+        expect(await userRepo.count()).toBe(0);
+      }
+    );
+
+    it("does not issue a session for the same existing user through a foreign client", async () => {
+      await websiteLogin(ACCESS_TOKEN).expect(200);
+      const refused = await websiteLogin(rejectedAuthorizations[0].accessToken);
+      expect(refused.status).toBe(401);
+      expect(refused.headers["set-cookie"]).toBeUndefined();
+      expect(await userRepo.count()).toBe(1);
+    });
+
+    it("refuses other authorization schemes", async () => {
+      const response = await websiteLogin(ACCESS_TOKEN, "Bot").expect(401);
+      expect(response.headers["set-cookie"]).toBeUndefined();
+      expect(await userRepo.count()).toBe(0);
     });
 
     it("refuses a Discord token that Discord rejects", async () => {
