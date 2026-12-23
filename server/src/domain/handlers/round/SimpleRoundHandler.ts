@@ -79,11 +79,8 @@ export class SimpleRoundHandler extends BaseRoundHandler {
       return { isGameFinished: true, nextGameState: null };
     }
 
-    // Keep password between game state changes
-    const currentPassword = game.gameState.password;
-    const nextGameState = GameStateMapper.getClearGameState(nextRound);
-    nextGameState.password = currentPassword;
-    game.gameState = nextGameState;
+    game.resetGameState(GameStateMapper.getClearGameState(nextRound));
+    const nextGameState = game.gameState;
 
     this.initializeRoundPlayers(game, nextRound, nextGameState);
 

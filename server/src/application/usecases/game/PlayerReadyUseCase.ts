@@ -69,7 +69,7 @@ export class PlayerReadyUseCase implements GameActionHandler<
       const gameState = GameStartLogic.buildInitialGameState(game, firstRound);
 
       game.startedAt = new Date();
-      game.gameState = gameState;
+      game.resetGameState(gameState);
 
       const startResult = GameStartLogic.buildResult(game);
       broadcasts.push(...startResult.broadcasts);

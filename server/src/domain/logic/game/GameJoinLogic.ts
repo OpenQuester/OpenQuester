@@ -49,10 +49,10 @@ export class GameJoinLogic {
   public static validate(input: GameJoinValidationInput): void {
     const { game, role, existingPlayer, targetSlot, password, userId } = input;
 
-    // Check password for private games (skip if player is reconnecting or if user is game's creator)
-    if (game.isPrivate && !existingPlayer) {
+    const needsPassword = game.isPrivate && !existingPlayer && userId !== game.createdBy;
+    if (needsPassword) {
       const gamePassword = game.gameState.password;
-      if (gamePassword && gamePassword !== password && userId !== game.createdBy) {
+      if (!gamePassword || gamePassword !== password) {
         throw new ClientError(ClientResponse.GAME_JOIN_PASSWORD_INVALID);
       }
     }

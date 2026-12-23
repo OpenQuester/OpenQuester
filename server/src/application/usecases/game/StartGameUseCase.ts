@@ -52,7 +52,7 @@ export class StartGameUseCase implements GameActionHandler<EmptyInputData, GameS
     const gameState = GameStartLogic.buildInitialGameState(game, firstRound);
 
     game.startedAt = new Date();
-    game.gameState = gameState;
+    game.resetGameState(gameState);
 
     try {
       await this.gameStatisticsCollectorService.startCollection(
