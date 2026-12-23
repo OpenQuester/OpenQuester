@@ -11,7 +11,6 @@ import { PlayerDTO } from "domain/types/dto/game/player/PlayerDTO";
 import { GameStateDTO } from "domain/types/dto/game/state/GameStateDTO";
 import { GameStateRoundDTO } from "domain/types/dto/game/state/GameStateRoundDTO";
 import { GameStateTimerDTO } from "domain/types/dto/game/state/GameStateTimerDTO";
-import { UserDTO } from "domain/types/dto/user/UserDTO";
 import { PlayerRole } from "domain/types/game/PlayerRole";
 import { GameJoinMeta } from "domain/types/socket/events/game/GameJoinMeta";
 
@@ -145,11 +144,16 @@ export interface ChatMessageBroadcastData {
   system?: ChatSystemEntry;
 }
 
-/**
- * User notification event interfaces
- */
+/** Display fields shared with other game participants, including guests. */
+export interface PublicProfileDTO {
+  id: number;
+  username: string;
+  name: string | null;
+  avatar: string | null;
+}
+
 export interface UserChangeBroadcastData {
-  userData: UserDTO;
+  userData: PublicProfileDTO;
 }
 
 export interface GameExpirationWarningNotificationData {

@@ -5,8 +5,8 @@ import { RealtimeEvents } from "application/ports/realtime/RealtimeEvent";
 import { type RealtimeGateway } from "application/ports/realtime/RealtimeGateway";
 import { USER_NOTIFICATION_ROOM_PREFIX } from "domain/constants/socket";
 import { SocketIOUserEvents } from "domain/enums/SocketIOEvents";
-import { UserDTO } from "domain/types/dto/user/UserDTO";
-import { UserChangeBroadcastData } from "domain/types/socket/events/SocketEventInterfaces";
+import { type UserDTO } from "domain/types/dto/user/UserDTO";
+import { type UserChangeBroadcastData } from "domain/types/socket/events/SocketEventInterfaces";
 import { ILogger } from "shared/logging/ILogger";
 import { LogPrefix } from "shared/logging/LogPrefix";
 
@@ -94,7 +94,12 @@ export class UserNotificationRoomService {
 
     this.realtimeGateway.publish(
       RealtimeEvents.toRoom(roomName, SocketIOUserEvents.USER_CHANGE, {
-        userData
+        userData: {
+          id: userData.id,
+          username: userData.username,
+          name: userData.name ?? null,
+          avatar: userData.avatar ?? null
+        }
       } satisfies UserChangeBroadcastData)
     );
 

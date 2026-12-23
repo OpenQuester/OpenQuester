@@ -6956,24 +6956,47 @@
           }
         ]
       },
-      "SocketIOUserChangeEventPayload": {
+      "PublicProfile": {
         "type": "object",
-        "description": "Data sent to subscribed players when a user's information is updated",
+        "description": "Public display profile sent to game participants.",
+        "additionalProperties": false,
         "properties": {
-          "userData": {
-            "$ref": "#/components/schemas/ResponseUser"
+          "id": {
+            "type": "integer"
           },
-          "timestamp": {
-            "type": "string",
-            "format": "date-time",
-            "examples": [
-              "2024-01-01T00:00:00Z"
-            ],
-            "description": "When the user change occurred"
+          "username": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "avatar": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
-          "timestamp",
+          "id",
+          "username",
+          "name",
+          "avatar"
+        ]
+      },
+      "SocketIOUserChangeEventPayload": {
+        "type": "object",
+        "description": "Profile change sent to subscribed players and spectators.",
+        "additionalProperties": false,
+        "properties": {
+          "userData": {
+            "$ref": "#/components/schemas/PublicProfile"
+          }
+        },
+        "required": [
           "userData"
         ]
       },

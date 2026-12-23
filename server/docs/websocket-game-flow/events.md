@@ -30,6 +30,7 @@ Click an event name to jump to its section.
 | Lobby       | [`games`](#games)                                       | S→C       |
 | Lobby       | [`join`](#join)                                         | C→S + S→C |
 | Lobby       | [`game-data`](#game-data)                               | S→C       |
+| Lobby       | [`user-change`](#user-change)                           | S→C       |
 | Lobby       | [`user-leave`](#user-leave)                             | C→S + S→C |
 | Lobby       | [`disconnect`](#disconnect)                             | internal  |
 | Game        | [`start`](#start)                                       | C→S + S→C |
@@ -120,6 +121,10 @@ Notes:
 - Treat this as the authoritative initial snapshot for UI.
 - If a socket joins during an active regular question, it also receives the current role-filtered `question-data` event when question text is still active.
 - If a socket joins during `SHOWING_ANSWER`, `gameState.answerShowData` contains the answer reveal payload current sockets already received through `question-finish`.
+
+### `user-change`
+
+A profile change publishes `{ userData: { id, username, name, avatar } }` to subscribed game participants, including guest spectators. A missing display name or avatar is `null`. The authenticated profile response retains private account fields. This server notification does not change game state.
 
 ### `user-leave`
 
