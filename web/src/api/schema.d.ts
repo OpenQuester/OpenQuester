@@ -926,7 +926,10 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        /** Update current user */
+        /**
+         * Update current user
+         * @description Selecting an avatar requires a nonempty object in storage. A rejected selection leaves the previous avatar and profile unchanged.
+         */
         patch: {
             parameters: {
                 query?: never;
@@ -949,6 +952,15 @@ export interface paths {
                         "application/json": components["schemas"]["ResponseUser"];
                     };
                 };
+                /** @description Invalid user data or missing or empty avatar */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
+                    };
+                };
                 /** @description Invalid session */
                 401: {
                     headers: {
@@ -965,6 +977,24 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["UserNotFoundResponse"];
+                    };
+                };
+                /** @description Avatar exceeds the image or account limit */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
+                    };
+                };
+                /** @description Avatar verification is temporarily unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralErrorResponse"];
                     };
                 };
             };

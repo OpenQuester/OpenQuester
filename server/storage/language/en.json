@@ -15,6 +15,7 @@
   "bad_user_id": "Bad user id provided",
   "bad_id_provided": "Bad id provided",
   "no_avatar": "Avatar with this filename is not found",
+  "avatar_check_unavailable": "Could not verify the avatar in storage. Try again shortly.",
   "package_content_step_limit": "%round › %theme › Question %question (%phase): %actual steps, maximum %max",
   "package_content_file_limit": "%round › %theme › Question %question (%phase), step %step: %actual files, maximum %max",
   "package_media_file_limit": "This package references %actual distinct media files. The limit is %max files.",

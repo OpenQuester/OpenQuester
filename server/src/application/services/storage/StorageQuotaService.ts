@@ -262,15 +262,23 @@ export class StorageQuotaService {
    * of the user's packages references it.
    */
   public async assertAvatarFits(
-    user: StorageQuotaUser,
+    user: StorageQuotaUser & { id: number },
     filename: string,
     replacedFilename?: string
   ): Promise<void> {
-    const size = await this.verifyFile(filename);
-    if (size === null || !user.id) {
-      return;
+    // A file row is allocated before the PUT. Only storage can confirm that bytes arrived.
+    let size: number | null;
+    try {
+      size = await this.readStoredSize(filename, AbortSignal.timeout(5_000));
+    } catch {
+      throw new ClientError(
+        ClientResponse.AVATAR_CHECK_UNAVAILABLE,
+        HttpStatus.SERVICE_UNAVAILABLE
+      );
     }
-
+    if (size === null || !Number.isSafeInteger(size) || size <= 0) {
+      throw new ClientError(ClientResponse.NO_AVATAR, HttpStatus.BAD_REQUEST);
+    }
     const { limits } = await this.getLimitsFor(user);
     if (limits.imageBytes !== null && size > limits.imageBytes) {
       throw new ClientError(ClientResponse.STORAGE_FILE_TOO_LARGE, HttpStatus.PAYLOAD_TOO_LARGE, {
@@ -293,6 +301,7 @@ export class StorageQuotaService {
         });
       }
     }
+    await this.storageRepository.setVerifiedSize(filename, size);
   }
 
   private async assertBucketHasRoom(
