@@ -4,6 +4,7 @@ export interface SocketRuntimeContextUpdate {
   socketId: string;
   userId?: number;
   gameId?: string | null;
+  profileRooms?: string[];
   mutedUntil?: string | null;
 }
 
@@ -11,7 +12,6 @@ export interface GameAccessRemoval {
   gameId: string;
   userId: number;
   socketId: string | null;
-  profileRooms: string[];
 }
 
 export interface RealtimeGateway {

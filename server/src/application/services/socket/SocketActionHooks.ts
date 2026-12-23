@@ -25,7 +25,6 @@ import {
   type GameJoinOutputData,
   type GameLeaveBroadcastData
 } from "domain/types/socket/events/SocketEventInterfaces";
-import { PlayerGameStatus } from "domain/types/game/PlayerGameStatus";
 import { PlayerRole } from "domain/types/game/PlayerRole";
 import { PackageStore } from "infrastructure/database/repositories/PackageStore";
 import { SocketChatRepository } from "infrastructure/database/repositories/socket/SocketChatRepository";
@@ -166,17 +165,6 @@ export class SocketActionHooks {
 
     const data = result.data as GameJoinOutputData;
     const currentUserId = action.playerId;
-
-    const existingPlayerIds = data.players
-      .filter((p) => p.meta.id !== currentUserId && p.status === PlayerGameStatus.IN_GAME)
-      .map((p) => p.meta.id);
-
-    if (existingPlayerIds.length > 0) {
-      await this.userNotificationRoomService.subscribeToMultipleUserNotifications(
-        action.socketId,
-        existingPlayerIds
-      );
-    }
 
     // A paused game keeps its saved timer, so a rejoining showman still gets the question
     const timer = await this.getQuestionTimer(game);

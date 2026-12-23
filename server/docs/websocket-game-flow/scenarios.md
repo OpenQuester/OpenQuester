@@ -414,6 +414,8 @@ Server behavior:
   from the game and peer notification rooms across instances before broadcasting any state
   changes from the same action. The server sends the two removal notices directly to the
   authenticated connection. A fresh successful join is required to participate again.
+  Each join replaces profile subscriptions with the current roster. Delayed removal from
+  another game leaves shared peers in the new game subscribed.
 - Direct chat requires an active, non-banned member and checks the socket binding again when
   appending to history. A client ignoring the kick cannot continue posting.
 
