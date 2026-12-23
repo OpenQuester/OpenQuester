@@ -709,6 +709,15 @@ describe("Dock", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
+  it("does not claim a pending press has entered the draw", () => {
+    const s = showing();
+    s.settings = { falseStart: true, buttonPressMode: "random_within_window" };
+    renderDock(s, ALICE);
+    act(() => useGameStore.getState().setPending("question-answer", ALICE));
+    expect(screen.getByTestId("buzz")).toBeDisabled();
+    expect(screen.getByTestId("buzz")).toHaveTextContent("Waiting for the result");
+  });
+
   it("only shows the Space hint after the buzzer opens", () => {
     const s = showing({ buzzerOpensAtMs: 10_000 });
     renderDock(s, ALICE);

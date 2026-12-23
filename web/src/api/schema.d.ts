@@ -1212,12 +1212,20 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description User logged in successfully */
+                /** @description Socket authorized */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            /**
+                             * Format: int64
+                             * @description Server epoch milliseconds at response time for game timer synchronization.
+                             */
+                            serverTimeMs: number;
+                        };
+                    };
                 };
                 /** @description Socket authentication error */
                 400: {

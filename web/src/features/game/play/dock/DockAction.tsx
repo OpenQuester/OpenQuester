@@ -150,9 +150,7 @@ function BuzzAction({ action }: { action: Extract<DockActionDescriptor, { kind: 
           data-early={action.early || undefined}
         >
           {action.answering
-            ? action.inDraw
-              ? t("dock.showing.inDraw")
-              : t("dock.sending")
+            ? t("dock.showing.pending")
             : action.early
               ? t("dock.showing.waitButton")
               : t("dock.showing.buzz")}
