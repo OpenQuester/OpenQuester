@@ -19,6 +19,7 @@ export function LobbySeats({ lobby }: { lobby: LobbyModel }) {
     ready,
     myId,
     role,
+    spectatorsOnly,
     takeSlot,
     connection,
     pending,
@@ -98,6 +99,10 @@ export function LobbySeats({ lobby }: { lobby: LobbyModel }) {
                 })
               }
             />
+          ) : spectatorsOnly ? (
+            <li key={`empty-${i}`} className={lobbyStyles.emptySeat}>
+              {t("lobby.openSlot")}
+            </li>
           ) : (
             <li key={`empty-${i}`}>
               <button

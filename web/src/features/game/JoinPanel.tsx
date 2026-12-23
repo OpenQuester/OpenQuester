@@ -6,6 +6,7 @@ import type { GameListItem } from "@/api/types";
 import { useMe } from "@/features/auth/useMe";
 import { gameStatus, playerCount } from "@/features/home/useGames";
 import type { JoinOptions } from "@/game/connection";
+import { mustSpectate } from "@/game/selectors";
 import { BackIcon } from "@/ui/icons";
 import { LogoMark } from "@/ui/Logo";
 import { Button } from "@/ui/Button";
@@ -57,7 +58,7 @@ export function JoinPanel({
   if (!game) return null;
   const status = gameStatus(game);
   const full = playerCount(game) >= game.maxPlayers;
-  const canPlay = !full && status !== "finished";
+  const member = game.players.find((p) => p.id === me.data?.id);
   return (
     <Frame>
       <JoinSummary game={game} status={status} />
@@ -68,7 +69,8 @@ export function JoinPanel({
         <JoinForm
           gameId={gameId}
           model={form}
-          canPlay={canPlay}
+          spectatorsOnly={mustSpectate(game.joinMode, member?.role)}
+          onRefresh={onRetry}
           needsPassword={needsPassword}
           full={full}
           status={status}

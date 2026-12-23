@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { me as findMe, seatedPlayers, showman } from "@/game/selectors";
+import { me as findMe, mustSpectate, seatedPlayers, showman } from "@/game/selectors";
 import { useGameStore } from "@/game/store";
 import { useLiveGame, useSession } from "../GameContext";
 import { useGamePreview } from "../useGamePreview";
@@ -13,6 +13,7 @@ export function useLobby() {
   const [chatOpen, setChatOpen] = useState(false);
   const me = findMe(session, myId);
   const role = me?.role ?? "spectator";
+  const spectatorsOnly = mustSpectate(session.state.joinMode, role);
   const host = showman(session);
   const seated = seatedPlayers(session).filter((p) => p.status === "in-game");
   const maxPlayers = session.maxPlayers ?? preview.data?.maxPlayers ?? Math.max(seated.length, 2);
@@ -36,6 +37,7 @@ export function useLobby() {
     setChatOpen,
     me,
     role,
+    spectatorsOnly,
     host,
     seated,
     maxPlayers,

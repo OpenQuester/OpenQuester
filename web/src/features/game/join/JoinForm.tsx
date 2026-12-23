@@ -12,20 +12,28 @@ import type { useJoinForm } from "./useJoinForm";
 export function JoinForm({
   gameId,
   model,
-  canPlay,
+  spectatorsOnly,
+  onRefresh,
   needsPassword,
   full,
   status,
 }: {
   gameId: string;
   model: ReturnType<typeof useJoinForm>;
-  canPlay: boolean;
+  spectatorsOnly: boolean;
+  onRefresh?: () => void;
   needsPassword: boolean;
   full: boolean;
   status: GameStatus;
 }) {
   const { t } = useTranslation();
   const { me, name, setName, password, setPassword, error, busy, submittedRole, go } = model;
+  const canPlay = !full && !spectatorsOnly;
+  const help = spectatorsOnly
+    ? t("lobby.spectatorsOnly")
+    : full
+      ? t("join.fullHelp")
+      : t(status === "playing" ? "join.playingHelp" : "join.lobbyHelp");
   const joiningAsPlayer = busy && submittedRole === "player";
   const joiningAsSpectator = busy && submittedRole === "spectator";
   const spinner = (
@@ -103,14 +111,13 @@ export function JoinForm({
         >
           {t("join.watch")}
         </Button>
+        {spectatorsOnly && onRefresh && (
+          <Button type="button" variant="ghost" size="lg" disabled={busy} onClick={onRefresh}>
+            {t("join.checkSeats")}
+          </Button>
+        )}
       </div>
-      <p className="m-0 text-sm text-muted">
-        {full
-          ? t("join.fullHelp")
-          : status === "playing"
-            ? t("join.playingHelp")
-            : t("join.lobbyHelp")}
-      </p>
+      <p className="m-0 text-sm text-muted">{help}</p>
     </form>
   );
 }

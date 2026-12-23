@@ -7,6 +7,7 @@ import { Player } from "domain/entities/game/Player";
 import { ClientResponse } from "domain/enums/ClientResponse";
 import { Permissions } from "domain/enums/Permissions";
 import { ClientError } from "domain/errors/ClientError";
+import { GameJoinLogic } from "domain/logic/game/GameJoinLogic";
 import { QuestionState } from "domain/types/dto/game/state/QuestionState";
 import { PlayerGameStatus } from "domain/types/game/PlayerGameStatus";
 import { PlayerRole } from "domain/types/game/PlayerRole";
@@ -249,6 +250,8 @@ export class SocketGameValidationService {
     if (currentPlayer.isBanned) {
       throw new ClientError(ClientResponse.YOU_ARE_BANNED);
     }
+
+    GameJoinLogic.validateRoleAdmission(game, currentPlayer, newRole);
 
     // Prevent role changes during active questions to avoid disrupting gameplay
     if (

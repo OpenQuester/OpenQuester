@@ -6,7 +6,14 @@ import { timerStartDelay } from "@/lib/timer";
 
 import { buildContentPlan, timerElapsed } from "./contentPlan";
 import type { GameSession } from "./reducer";
-import type { BoardQuestion, BoardTheme, Player, PlayerRole, Question } from "./protocol";
+import type {
+  BoardQuestion,
+  BoardTheme,
+  GameJoinMode,
+  Player,
+  PlayerRole,
+  Question,
+} from "./protocol";
 
 /**
  * Disabled-reason categories from docs/specs/game-state-matrix.md. Every
@@ -107,6 +114,10 @@ export function me(session: GameSession, myId: number): Player | undefined {
 
 export function myRole(session: GameSession, myId: number): PlayerRole {
   return me(session, myId)?.role ?? "spectator";
+}
+
+export function mustSpectate(mode: GameJoinMode | null | undefined, role?: PlayerRole): boolean {
+  return mode === "spectators_only" && (!role || role === "spectator");
 }
 
 export function showman(session: GameSession): Player | undefined {

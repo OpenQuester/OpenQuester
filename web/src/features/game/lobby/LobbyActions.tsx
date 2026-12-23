@@ -91,17 +91,21 @@ function PlayerReadiness({ lobby }: { lobby: LobbyModel }) {
 }
 function SpectatorActions({ lobby }: { lobby: LobbyModel }) {
   const { t } = useTranslation();
-  const { freeSlots, connection, myId } = lobby;
+  const { freeSlots, connection, myId, spectatorsOnly } = lobby;
+  const help = spectatorsOnly
+    ? t("lobby.spectatorsOnly")
+    : t(freeSlots > 0 ? "lobby.spectatorHelp" : "lobby.noSeats");
   return (
     <section className={cn("flex flex-col gap-3.5", lobbyStyles.actionPanel)}>
       <h2 className={lobbyStyles.actionTitle}>{t("lobby.youreWatching")}</h2>
-      <p className="m-0 text-sm text-soft">
-        {freeSlots > 0 ? t("lobby.spectatorHelp") : t("lobby.noSeats")}
+      <p id="spectator-help" className="m-0 text-sm text-soft">
+        {help}
       </p>
       <Button
         variant="accent"
         size="lg"
-        disabled={freeSlots === 0}
+        aria-describedby="spectator-help"
+        disabled={spectatorsOnly || freeSlots === 0}
         onClick={() => {
           connection.setJoinRole("player");
           connection.emit("player-role-change", { playerId: myId, newRole: "player" });

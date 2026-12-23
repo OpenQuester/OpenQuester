@@ -36,7 +36,7 @@ export function LobbyShowman({ lobby }: { lobby: LobbyModel }) {
             {host && available ? t("lobby.offline") : t("lobby.showmanHelp")}
           </span>
         </div>
-        {available && (
+        {available && !lobby.spectatorsOnly && (
           <Button
             size="sm"
             disabled={pending?.action === "player-role-change"}
