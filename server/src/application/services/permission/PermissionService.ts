@@ -66,7 +66,7 @@ export class PermissionService {
       }
 
       user.permissions = allPermissions;
-      await this.userRepository.save(user);
+      await this.userRepository.savePermissions(user);
 
       this.logger.audit("Granted all permissions to admin bootstrap user", {
         prefix: LogPrefix.USER,

@@ -581,6 +581,134 @@ describe("Admin panel moderation", () => {
   });
 
   describe("user moderation", () => {
+    it("releases the old seat and cannot recreate the binding when replacing a socket", () =>
+      suite.scenario(async (scenario) => {
+        const { gameId, playerUsers, playerSockets } = await utils.setupGameTestEnvironment(
+          userRepo,
+          app,
+          1,
+          0
+        );
+        const previous = playerSockets[0].id!;
+        const userId = playerUsers[0].id;
+        const { socket } = await utils.createSocketForExistingUser(app, userId);
+        await scenario.assert.waitForActionsComplete({ gameId });
+        const game = await utils.getGameFromGameService(gameId);
+        expect(game.getPlayer(userId, { fetchDisconnected: false })).toBeNull();
+        const sessions = container.resolve(SocketUserDataService);
+        expect(await sessions.getSocketData(previous)).toBeNull();
+        expect(await sessions.findSocketIdByUserId(userId)).toBe(socket.id);
+        await utils.joinSpecificGameWithData(socket, gameId, PlayerRole.PLAYER);
+      }));
+
+    it("revokes every cookie and the live binding even if a replica misses the disconnect", () =>
+      suite.scenario(async () => {
+        const mod = await moderator();
+        const { gameId } = await utils.setupGameTestEnvironment(userRepo, app, 1, 0);
+        const { user, socket, cookie } = await utils.createGameClient(app, userRepo);
+        const other = await utils.loginExistingUser(app, user.id);
+        const fresh = await utils.createUnauthenticatedGameClient();
+        const sessions = container.resolve(SocketUserDataService);
+        const gateway = container.resolve<RealtimeGateway>(DI_TOKENS.RealtimeGateway);
+        const disconnect = jest
+          .spyOn(gateway, "disconnectSocket")
+          .mockImplementation(() => undefined);
+        const path = `/v1/admin/api/users/${user.id}`;
+        const authenticate = (session: string) =>
+          http.post("/v1/auth/socket").set("Cookie", session).send({ socketId: fresh.id });
+        try {
+          await http.post(`${path}/ban`).set("Cookie", mod.cookie).expect(HttpStatus.OK);
+          await authenticate(cookie[0]).expect(HttpStatus.UNAUTHORIZED);
+          await http
+            .post("/v1/games")
+            .set("Cookie", other.cookie[0])
+            .send({})
+            .expect(HttpStatus.UNAUTHORIZED);
+          expect(await sessions.getSocketData(fresh.id!)).toBeNull();
+          expect(await sessions.getSocketData(socket.id!)).toBeNull();
+          expect(await sessions.findSocketIdByUserId(user.id)).toBeNull();
+          expect(disconnect).toHaveBeenCalledWith(socket.id);
+          await http.post(`${path}/unban`).set("Cookie", mod.cookie).expect(HttpStatus.OK);
+          await authenticate(other.cookie[0]).expect(HttpStatus.UNAUTHORIZED);
+          const denied = await utils.joinGameWithPasswordExpectError(
+            socket,
+            gameId,
+            PlayerRole.PLAYER
+          );
+          expect(denied.message).toContain("not authenticated");
+          const replacement = await utils.createSocketForExistingUser(app, user.id);
+          await utils.joinSpecificGameWithData(replacement.socket, gameId, PlayerRole.PLAYER);
+        } finally {
+          disconnect.mockRestore();
+        }
+      }));
+
+    it("checks global status again at join even when the socket session still exists", () =>
+      suite.scenario(async () => {
+        const { gameId } = await utils.setupGameTestEnvironment(userRepo, app, 1, 0);
+        const { user, socket } = await utils.createGameClient(app, userRepo);
+        await userRepo.update(user.id, { is_banned: true });
+        const denied = await utils.joinGameWithPasswordExpectError(
+          socket,
+          gameId,
+          PlayerRole.PLAYER
+        );
+        expect(denied.message).toBe("Access denied");
+        const game = await utils.getGameFromGameService(gameId);
+        expect(game.players.some((player) => player.meta.id === user.id)).toBe(false);
+      }));
+
+    it("rejects a pending join after ban, unban and a new session on the same socket", () =>
+      suite.scenario(async (scenario) => {
+        const { gameId, playerSockets } = await utils.setupGameTestEnvironment(userRepo, app, 1, 0);
+        const mod = await moderator();
+        const { socket, user } = await utils.createGameClient(app, userRepo);
+        const gateway = container.resolve<RealtimeGateway>(DI_TOKENS.RealtimeGateway);
+        const lockService = container.resolve(GameActionLockService);
+        const lock = await lockService.acquireLock(gameId);
+        expect(lock.acquired).toBe(true);
+        let lockToken = lock.token;
+        let failure: unknown = NO_TEST_FAILURE;
+        const disconnect = jest
+          .spyOn(gateway, "disconnectSocket")
+          .mockImplementation(() => undefined);
+        try {
+          const joined = utils.waitForSubmittedActions(gameId, 1, GameActionType.JOIN);
+          scenario.actor(socket).emit(SocketIOGameEvents.JOIN, {
+            gameId,
+            role: PlayerRole.PLAYER,
+            targetSlot: null
+          });
+          await joined;
+          for (const action of ["ban", "unban"]) {
+            await http
+              .post(`/v1/admin/api/users/${user.id}/${action}`)
+              .set("Cookie", mod.cookie)
+              .expect(200);
+          }
+          const { cookie } = await utils.loginExistingUser(app, user.id);
+          await http
+            .post("/v1/auth/socket")
+            .set("Cookie", cookie[0])
+            .send({ socketId: socket.id })
+            .expect(200);
+          const denied = scenario.waitForEvent<{ message: string }>(socket, SocketIOEvents.ERROR);
+          lockToken = await releaseHeldGameLock(lockService, gameId, lockToken);
+          await utils.setPlayerReady(playerSockets[0]);
+          expect((await denied).message).toBe("Access denied");
+          await scenario.assert.waitForActionsComplete({ gameId });
+          const game = await utils.getGameFromGameService(gameId);
+          expect(game.players.some((p) => p.meta.id === user.id)).toBe(false);
+        } catch (error) {
+          failure = error;
+        } finally {
+          disconnect.mockRestore();
+          await finishTestCleanup(failure, [], async () => {
+            lockToken = await releaseHeldGameLock(lockService, gameId, lockToken);
+          });
+        }
+      }));
+
     it("lets a moderator ban and unban a regular user", () =>
       suite.scenario(async () => {
         const mod = await moderator();

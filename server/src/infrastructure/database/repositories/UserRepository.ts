@@ -345,7 +345,7 @@ export class UserRepository {
     });
 
     // Save new user
-    user = await this.save(user);
+    user = await this.repository.save(user);
     if (data.avatar) {
       await this.fileUsageRepository.writeUsage(data.avatar, user);
     }
@@ -418,14 +418,21 @@ export class UserRepository {
   }
 
   public async delete(user: User) {
-    user.is_deleted = true;
-    const updateResult = await this.update(user);
+    const updateResult = await this.revokeSessions(user.id, "is_deleted");
 
     this.logger.audit(`User '${user.id} | ${user.email}' is deleted`, {
       prefix: LogPrefix.USER
     });
 
     return updateResult;
+  }
+
+  private async revokeSessions(id: userId, flag: "is_banned" | "is_deleted") {
+    await this.cache.delete(id);
+    return this.repository.update(id, {
+      [flag]: true,
+      session_version: () => '"session_version" + 1'
+    });
   }
 
   public async ban(userId: userId) {
@@ -438,8 +445,7 @@ export class UserRepository {
       throw new ClientError(ClientResponse.USER_NOT_FOUND, 404);
     }
 
-    user.is_banned = true;
-    await this.update(user);
+    await this.revokeSessions(user.id, "is_banned");
 
     this.logger.audit(`User '${user.id} | ${user.email}' is banned`, {
       prefix: LogPrefix.USER
@@ -460,8 +466,8 @@ export class UserRepository {
       return;
     }
 
-    user.is_banned = false;
-    await this.update(user);
+    await this.cache.delete(user.id);
+    await this.repository.update(user.id, { is_banned: false });
 
     this.logger.audit(`User '${user.id} | ${user.email}' is unbanned`, {
       prefix: LogPrefix.USER
@@ -478,8 +484,8 @@ export class UserRepository {
       throw new ClientError(ClientResponse.USER_NOT_FOUND, 404);
     }
 
-    user.muted_until = mutedUntil;
-    await this.update(user);
+    await this.cache.delete(user.id);
+    await this.repository.update(user.id, { muted_until: mutedUntil });
 
     this.logger.audit(
       `User '${user.id} | ${user.email}' is muted until ${mutedUntil.toISOString()}`,
@@ -503,8 +509,8 @@ export class UserRepository {
       return;
     }
 
-    user.muted_until = null;
-    await this.update(user);
+    await this.cache.delete(user.id);
+    await this.repository.update(user.id, { muted_until: null });
 
     this.logger.audit(`User '${user.id} | ${user.email}' is unmuted`, {
       prefix: LogPrefix.USER
@@ -527,9 +533,6 @@ export class UserRepository {
         email: user.email,
         birthday: user.birthday ?? null,
         avatar: user.avatar ?? null,
-        is_deleted: user.is_deleted,
-        is_banned: user.is_banned,
-        muted_until: user.muted_until ?? null,
         updated_at: user.updated_at
       }
     );
@@ -559,8 +562,8 @@ export class UserRepository {
       return;
     }
 
-    user.is_deleted = false;
-    await this.update(user);
+    await this.cache.delete(user.id);
+    await this.repository.update(user.id, { is_deleted: false });
 
     this.logger.audit(`User '${user.id} | ${user.email}' is restored`, {
       prefix: LogPrefix.USER
@@ -580,12 +583,10 @@ export class UserRepository {
   }
 
   /**
-   * Save updated user entity via repository, sets updated_at to current date and clears cache
+   * A permissions edit must not write back an older moderation snapshot.
    */
-  public async save(user: User): Promise<User> {
-    user.updated_at = new Date();
+  public async savePermissions(user: User): Promise<void> {
     await this.cache.delete(user.id);
-
-    return this.repository.save(user);
+    await this.repository.save({ id: user.id, permissions: user.permissions, updated_at: new Date() });
   }
 }

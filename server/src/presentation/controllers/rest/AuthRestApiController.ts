@@ -1,3 +1,4 @@
+import { saveLoginSession } from "presentation/middleware/saveLoginSession";
 import { type Express, type Request, type Response, Router } from "express";
 import Joi from "joi";
 import { type Namespace } from "socket.io";
@@ -98,24 +99,22 @@ export class AuthRestApiController {
 
     const userId = req.auth!.userId; // Null safety approved by auth middleware
 
-    // Check if user already has an active socket connection (prevent duplicate connections)
-    const existingSocketId = await this.socketUserDataService.findSocketIdByUserId(userId);
-
-    if (existingSocketId && existingSocketId !== authDTO.socketId) {
-      // Force disconnect the existing socket (works across instances via Redis adapter)
-      this.gameNamespace.in(existingSocketId).disconnectSockets(true);
-
-      // Clean up Redis data for the old socket
-      await this.socketUserDataService.remove(existingSocketId);
-    }
-
+    await this.userService.revokeSocket(userId, "replacement");
     const mutedUntil = await this.userService.getActiveMutedUntil(asUserId(userId));
 
     await this.socketUserDataService.set(authDTO.socketId, {
-      userId: userId,
+      userId,
+      sessionVersion: req.session.sessionVersion ?? 0,
       language: ts.parseAcceptLanguage(req.headers["accept-language"]),
       mutedUntil
     });
+    // A moderation action can commit between the HTTP guard and the Redis write.
+    try {
+      await this.userService.requireCurrentSession(userId, req.session.sessionVersion ?? 0);
+    } catch (error) {
+      await this.socketUserDataService.revoke(userId, authDTO.socketId);
+      throw error;
+    }
     await this.socketUserDataService.setUserMuteExpiration(userId, mutedUntil);
 
     const runtimeContext = {
@@ -158,7 +157,7 @@ export class AuthRestApiController {
       case EOauthProvider.DISCORD:
         userData = await this.getDiscordUser(authDTO);
 
-        this.saveUserSession(req, res, userData, {
+        await this.saveUserSession(req, res, userData, {
           successMessage: `User logged in via ${authDTO.oauthProvider}`,
           auditData: {
             email: userData?.email,
@@ -203,7 +202,7 @@ export class AuthRestApiController {
 
     const body: DiscordActivityLoginDTO = { user: userData, accessToken: token.access_token };
 
-    this.saveUserSession(req, res, userData, {
+    await this.saveUserSession(req, res, userData, {
       successMessage: "User logged in via Discord Activity",
       auditData: { provider: EOauthProvider.DISCORD },
       performanceLog: log,
@@ -340,7 +339,7 @@ export class AuthRestApiController {
     });
     const userData = this.userService.toDTO(createdUser);
 
-    this.saveUserSession(req, res, userData, {
+    await this.saveUserSession(req, res, userData, {
       successMessage: "Guest user logged in",
       auditData: {
         username: userData?.username
@@ -352,7 +351,7 @@ export class AuthRestApiController {
   /**
    * Unified session saving method with error handling and audit logging
    */
-  private saveUserSession(
+  private async saveUserSession(
     req: Request,
     res: Response,
     userData: UserDTO,
@@ -363,36 +362,23 @@ export class AuthRestApiController {
       /** Sent instead of the user, e.g. when the client needs more than the profile */
       responseBody?: unknown;
     }
-  ): void {
-    const clientIp = req.ip || req.socket.remoteAddress;
-
-    req.session.userId = userData.id;
-    req.session.isGuest = userData.isGuest;
-
-    req.session.save((err) => {
-      if (err) {
-        this.logger.error(`Session save error: ${err}`, {
-          prefix: LogPrefix.AUTH,
-          userId: userData?.id,
-          clientIp
-        });
-        options.performanceLog?.finish();
-        throw new ClientError(ClientResponse.SESSION_SAVING_ERROR);
-      }
-
+  ): Promise<void> {
+    try {
+      await saveLoginSession(req, this.userService, userData.id);
+    } finally {
       options.performanceLog?.finish();
+    }
 
-      this.logger.audit(options.successMessage, {
-        prefix: LogPrefix.AUTH,
-        userId: userData?.id,
-        ...options.auditData,
-        clientIp,
-        userAgent: req.get("User-Agent"),
-        loginTime: new Date()
-      });
-
-      res.status(HttpStatus.OK).json(options.responseBody ?? userData);
+    this.logger.audit(options.successMessage, {
+      prefix: LogPrefix.AUTH,
+      userId: userData.id,
+      ...options.auditData,
+      clientIp: req.ip || req.socket.remoteAddress,
+      userAgent: req.get("User-Agent"),
+      loginTime: new Date()
     });
+
+    res.status(HttpStatus.OK).json(options.responseBody ?? userData);
   }
 
   /** Null when the Activity isn't set up, so the web app stays a website */

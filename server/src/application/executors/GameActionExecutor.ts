@@ -12,11 +12,14 @@ import {
   type PipelineReadResult
 } from "application/services/pipeline/GamePipelineService";
 import { SocketActionHooks } from "application/services/socket/SocketActionHooks";
+import { SocketUserDataService } from "application/services/socket/SocketUserDataService";
+import { UserSessionService } from "application/services/user/UserSessionService";
 import { GAME_TTL_IN_SECONDS } from "domain/constants/game";
 import { gameKey, lockKey, queueKey, timerKey } from "domain/constants/redisKeys";
 import { type Game } from "domain/entities/game/Game";
 import { ClientResponse } from "domain/enums/ClientResponse";
 import { DataMutationType } from "domain/enums/DataMutationType";
+import { GameActionType } from "domain/enums/GameActionType";
 import { HttpStatus } from "domain/enums/HttpStatus";
 import { ClientError } from "domain/errors/ClientError";
 import { ErrorController } from "domain/errors/ErrorController";
@@ -80,6 +83,8 @@ export class GameActionExecutor {
     private readonly mutationProcessor: DataMutationProcessor,
     private readonly pipelineService: GamePipelineService,
     private readonly socketActionHooks: SocketActionHooks,
+    private readonly socketUsers: SocketUserDataService,
+    private readonly accounts: UserSessionService,
     private readonly questionScriptService: QuestionScriptService,
     @inject(DI_TOKENS.Logger) private readonly logger: ILogger
   ) {
@@ -285,6 +290,31 @@ export class GameActionExecutor {
     const { action } = ctx;
 
     try {
+      // Only socket-originated commands carry a session snapshot. A ban or a
+      // replacement can revoke that snapshot while a command waits for the lock.
+      if (action.userData) {
+        // DISCONNECT is transport cleanup. It must release the old seat even
+        // if the account is no longer allowed to submit player commands.
+        const [boundSocket] = await Promise.all([
+          this.socketUsers.findSocketIdByUserId(action.playerId),
+          action.type === GameActionType.DISCONNECT
+            ? undefined
+            : this.accounts.requireCurrentSession(action.playerId, action.userData.sessionVersion ?? 0)
+        ]);
+        if (boundSocket !== action.socketId) {
+          throw new ClientError(ClientResponse.SOCKET_USER_NOT_AUTHENTICATED);
+        }
+      } else if (action.type === GameActionType.LEAVE || action.type === GameActionType.DISCONNECT) {
+        // Internal cleanup can reach the queue after a replacement has rejoined.
+        const boundSocket = await this.socketUsers.findSocketIdByUserId(action.playerId);
+        if (boundSocket) {
+          const session = await this.socketUsers.getSocketData(boundSocket);
+          if (session?.gameId === action.gameId) {
+            return { success: true, mutations: [] };
+          }
+        }
+      }
+
       const previousFinalPhase = ctx.game.gameState.finalRoundData?.phase;
       const scriptedResult = ctx.lockToken ? await this.questionScriptService.execute(ctx) : undefined;
       let result = scriptedResult ?? (await handler.execute(ctx));
