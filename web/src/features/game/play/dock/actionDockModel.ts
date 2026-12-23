@@ -25,7 +25,6 @@ export type DockAction =
       kind: "buzz";
       early: boolean;
       answering: boolean;
-      inDraw: boolean;
       passing: boolean;
       canPass: boolean;
     }

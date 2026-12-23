@@ -3,6 +3,7 @@ import { io, type Socket } from "socket.io-client";
 import { api } from "@/api/client";
 import { API_URL } from "@/api/config";
 import { i18n } from "@/i18n/index";
+import { syncGameClock } from "@/lib/clock";
 import { formatScore } from "@/lib/format";
 
 import { preloadQuestionMedia } from "./media";
@@ -189,7 +190,9 @@ export class GameConnection {
     const store = useGameStore.getState();
     store.setPending(
       name,
-      name === "all-play-answer" || name === "final-answer-submit" ? this.myId : undefined,
+      name === "question-answer" || name === "all-play-answer" || name === "final-answer-submit"
+        ? this.myId
+        : undefined,
     );
     window.clearTimeout(this.pendingTimer);
     this.pendingTimer = window.setTimeout(
@@ -217,18 +220,20 @@ export class GameConnection {
 
   private async onConnect(): Promise<void> {
     const socket = this.socket;
-    if (!socket?.id) return;
+    const socketId = socket?.id;
+    if (!socketId) return;
     useGameStore.getState().setConnection("connecting");
     try {
-      const { response } = await api.POST("/v1/auth/socket", { body: { socketId: socket.id } });
+      const { data, response } = await api.POST("/v1/auth/socket", { body: { socketId } });
       if (!response.ok) throw new Error(`auth ${response.status}`);
+      if (this.closed || socket !== this.socket || socket.id !== socketId) return;
+      if (data && Number.isFinite(data.serverTimeMs)) syncGameClock(data.serverTimeMs);
     } catch {
-      if (this.closed || socket !== this.socket) return;
+      if (this.closed || socket !== this.socket || socket.id !== socketId) return;
       useGameStore.getState().setConnection("failed");
       useGameStore.getState().setJoinError("auth_failed");
       return;
     }
-    if (this.closed || socket !== this.socket) return;
 
     // Rejoin with the role we actually hold now, not the one we first asked for.
     const current = useGameStore.getState().session?.players.find((p) => p.meta.id === this.myId);
