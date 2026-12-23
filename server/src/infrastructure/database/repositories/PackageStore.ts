@@ -106,7 +106,9 @@ export class PackageStore {
     });
     const filenames: string[] = [];
     for (const file of media) {
-      if (file?.md5) filenames.push(file.md5);
+      if (file?.md5) {
+        filenames.push(file.md5);
+      }
     }
     return filenames;
   }

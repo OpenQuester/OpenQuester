@@ -42,7 +42,9 @@ export class FileUsageRepository {
         .where("usage.file = :fileId", { fileId: file.id })
         .limit(5)
         .getRawMany<{ title: string }>();
-      for (const use of uses) packages.push(use.title);
+      for (const use of uses) {
+        packages.push(use.title);
+      }
     }
     return { fileId: file.id, owners: owners.map((owner) => owner.id), packages };
   }

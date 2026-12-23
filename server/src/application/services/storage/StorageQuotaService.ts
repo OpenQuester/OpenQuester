@@ -161,7 +161,9 @@ export class StorageQuotaService {
       const known = knownSizes.get(filename);
       const incoming = declared.get(filename);
       if (known?.verified || incoming === undefined) {
-        if (known) sizes.set(filename, known.size);
+        if (known) {
+          sizes.set(filename, known.size);
+        }
         continue;
       }
       const size = Math.max(known?.size ?? 0, incoming);

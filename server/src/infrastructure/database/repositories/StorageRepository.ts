@@ -95,7 +95,9 @@ export class StorageRepository {
 
   public async getSizeRecords(filenames: string[]) {
     const records = new Map<string, { size: number; verified: boolean }>();
-    if (filenames.length === 0) return records;
+    if (filenames.length === 0) {
+      return records;
+    }
     const files = await this.ds.getRepository(File).find({
       select: { filename: true, size: true, size_verified_at: true },
       where: { filename: In(filenames) }
@@ -112,7 +114,9 @@ export class StorageRepository {
     const records = await this.getSizeRecords(filenames);
     const sizes = new Map<string, number>();
     for (const [filename, record] of records) {
-      if (!verifiedOnly || record.verified) sizes.set(filename, record.size);
+      if (!verifiedOnly || record.verified) {
+        sizes.set(filename, record.size);
+      }
     }
     return sizes;
   }
@@ -122,7 +126,9 @@ export class StorageRepository {
     sizes: Map<string, number>,
     manager: EntityManager = this.ds.manager
   ): Promise<void> {
-    if (sizes.size === 0) return;
+    if (sizes.size === 0) {
+      return;
+    }
     await manager.query(
       `UPDATE "file" f SET "size" = v."size"
        FROM unnest($1::text[], $2::bigint[]) AS v("filename", "size")
