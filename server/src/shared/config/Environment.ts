@@ -297,7 +297,9 @@ export class Environment {
   private browserOrigins(key: "CORS_ORIGINS" | "SOCKET_IO_CORS_ORIGINS"): string[] {
     const configured = process.env[key]?.trim();
     const production = this._type === EnvType.PROD;
-    if (!production && (!configured || configured === "*")) return ["*"];
+    if (!production && (!configured || configured === "*")) {
+      return ["*"];
+    }
 
     const origins = (configured ?? "").split(",").map((entry) => entry.trim());
     for (const value of origins) {
