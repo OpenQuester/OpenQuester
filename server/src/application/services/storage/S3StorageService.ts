@@ -223,7 +223,9 @@ export class S3StorageService {
       relationSelects: { permissions: ["id", "name"] }
     });
     const context = await this.dependencyService.getRemovalContext(filename, actor.id);
-    if (!context) return;
+    if (!context) {
+      return;
+    }
     const { fileId, owners, packages } = context;
     if (!owners.length) {
       if (packages.length) {
@@ -238,7 +240,9 @@ export class S3StorageService {
     if (target !== actor.id) {
       const allowed =
         owners.length === 1 && (await Permission.checkPermission(actor, Permissions.DELETE_FILE));
-      if (!allowed) throw new ClientError(ClientResponse.NO_PERMISSION, HttpStatus.FORBIDDEN);
+      if (!allowed) {
+        throw new ClientError(ClientResponse.NO_PERMISSION, HttpStatus.FORBIDDEN);
+      }
     }
     await this.userService.clearAvatar(target, fileId);
     await this.cleanup.removeIfUnused([filename]);

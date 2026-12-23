@@ -560,7 +560,9 @@ export class UserRepository {
           updated_at: new Date()
         }
       );
-      if (!result.affected) return false;
+      if (!result.affected) {
+        return false;
+      }
       await manager.delete(FileUsage, {
         file: { id: fileId },
         user: { id },
@@ -568,7 +570,9 @@ export class UserRepository {
       });
       return true;
     });
-    if (detached) await this.cache.delete(id);
+    if (detached) {
+      await this.cache.delete(id);
+    }
     return detached;
   }
 
