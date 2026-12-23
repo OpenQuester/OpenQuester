@@ -135,6 +135,26 @@ const game: GameListItem = {
   },
 };
 
+it("sends a private password only to the join event and keeps it out of diagnostics", async () => {
+  const write = vi.fn();
+  vi.stubGlobal("console", {
+    ...console,
+    log: write,
+    info: write,
+    warn: write,
+    error: write,
+    debug: write,
+  });
+  vi.spyOn(api, "POST").mockResolvedValue({ response: new Response(), data: undefined });
+  const password = "private-quiz";
+  const connection = new GameConnection("ABCD", 2, { role: "player", password });
+  connection.connect();
+  await act(async () => listeners.get("connect")?.());
+  connection.close();
+  expect(socket.emit).toHaveBeenCalledWith("join", expect.objectContaining({ password }));
+  expect(write).not.toHaveBeenCalled();
+});
+
 it.each(["player", "showman", "spectator"] as const)(
   "retries a private-game rejoin as %s after leaving a failed visit",
   async (role) => {

@@ -3,12 +3,30 @@ import path from "node:path";
 
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import { minify } from "rolldown/utils";
 import { defineConfig, loadEnv, type ProxyOptions } from "vite";
 import {
   DEV_STORAGE_ORIGIN,
   DEV_STORAGE_PATH,
   DEV_STORAGE_PREFIX,
 } from "./src/lib/devStorageMedia.js";
+
+// The SDK can log complete OAuth frames even with console forwarding disabled.
+// Limit this transform to SDK modules in both dev prebundling and production.
+const omitDiscordPayloadLogs = {
+  name: "omit-discord-payload-logs",
+  async transform(code: string, id: string) {
+    if (!/[/\\]@discord[/\\]embedded-app-sdk[/\\]/.test(id) || !code.includes("console.")) return;
+    const result = await minify(id, code, {
+      module: true,
+      compress: { dropConsole: true },
+      mangle: false,
+      sourcemap: true,
+    });
+    if (result.errors.length) throw new Error("Could not strip Discord SDK diagnostics");
+    return { code: result.code, map: result.map };
+  },
+};
 
 const devStorageProxy: ProxyOptions = {
   target: DEV_STORAGE_ORIGIN,
@@ -51,11 +69,14 @@ export default defineConfig(({ mode, command, isPreview }) => {
   };
 
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), omitDiscordPayloadLogs],
     define: { "import.meta.env.OQ_DEV_MEDIA_PROXY": JSON.stringify(devStorage ? "1" : "") },
     resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
     // Worker-only imports must be discovered before editing: late optimization reloads lose form state.
-    optimizeDeps: { include: ["@jsquash/avif/encode", "mediabunny"] },
+    optimizeDeps: {
+      include: ["@jsquash/avif/encode", "mediabunny"],
+      rolldownOptions: { plugins: [omitDiscordPayloadLogs] },
+    },
     server: {
       port: 5173,
       proxy: devStorage ? { ...proxy, [DEV_STORAGE_PREFIX]: devStorageProxy } : proxy,

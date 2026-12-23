@@ -1869,9 +1869,10 @@
     "gameReady": "{{host}} ведёт игру этого звонка.",
     "joinGame": "Присоединиться к игре",
     "errors": {
+      "create": "Не удалось создать игру. Попробуйте ещё раз.",
       "not_configured": "Этот сервер не настроен для работы как Discord Activity.",
-      "auth_failed": "Не удалось войти через Discord на шаге: {{step}}",
-      "timeout": "Discord не ответил на шаге: {{step}}",
+      "auth_failed": "Не удалось войти через Discord.",
+      "timeout": "Время ожидания входа через Discord истекло.",
       "settings": "Не удалось связаться с сервером OpenQuester."
     },
     "steps": {

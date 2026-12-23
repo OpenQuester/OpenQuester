@@ -15,6 +15,7 @@ const t = (key: string, options?: Record<string, unknown>) =>
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
+  vi.restoreAllMocks();
   resetPresenceForTests();
   vi.useRealTimers();
 });
@@ -43,6 +44,19 @@ describe("gamePresence", () => {
 });
 
 describe("reportPresence", () => {
+  it("reports presence failures without the SDK payload and retries the same status", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const sink = vi.fn().mockRejectedValueOnce({ token: "private" }).mockResolvedValue(undefined);
+    setPresenceSink(sink);
+    const status = { details: "Game", state: "Round 1" };
+    reportPresence(status);
+    await vi.advanceTimersByTimeAsync(PRESENCE_DEBOUNCE_MS);
+    expect(warn).toHaveBeenCalledExactlyOnceWith("[OpenQuester Activity] presence failed");
+    reportPresence(status);
+    await vi.advanceTimersByTimeAsync(PRESENCE_DEBOUNCE_MS);
+    expect(sink).toHaveBeenCalledTimes(2);
+  });
+
   it("sends only the latest status, once, after a quiet moment", async () => {
     const sink = vi.fn().mockResolvedValue(undefined);
     setPresenceSink(sink);

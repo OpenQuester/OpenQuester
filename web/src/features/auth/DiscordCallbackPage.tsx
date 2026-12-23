@@ -10,7 +10,7 @@ export function DiscordCallbackPage() {
     <PageContainer width={560}>
       {failed ? (
         <p role="alert" className="text-danger">
-          {t("login.discordFailed")} ({failed})
+          {t("login.discordFailed")}
         </p>
       ) : (
         <Spinner label={t("login.signingIn")} />

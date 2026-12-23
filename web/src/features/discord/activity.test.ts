@@ -64,6 +64,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
   resetActivityForTests();
@@ -75,7 +76,7 @@ describe("startActivity", () => {
     const session = await startActivity(settings);
 
     expect(session).toEqual({ instanceId: "i-123-gc-456", user });
-    expect(sdk.constructed).toHaveBeenCalledWith("123", undefined);
+    expect(sdk.constructed).toHaveBeenCalledWith("123", { disableConsoleLogOverride: true });
     expect(sdk.authorize).toHaveBeenCalledWith(
       expect.objectContaining({
         client_id: "123",
@@ -108,11 +109,31 @@ describe("startActivity", () => {
     expect(sdk.authorize).toHaveBeenCalledOnce();
   });
 
-  it("names the step that failed and can be retried", async () => {
-    sdk.authorize.mockRejectedValueOnce(new Error("closed"));
+  it("reports only the failed step and can be retried without retaining credentials", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const failure = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("location", { ...window.location, search: "?code=launch-secret" });
+    sdk.authenticate.mockRejectedValueOnce(new Error("Bearer discord-token"));
 
     const error = await startActivity(settings).catch((e: unknown) => e);
-    expect(error).toMatchObject({ code: "auth_failed", step: "authorize", detail: "closed" });
+    expect(error).toMatchObject({
+      code: "auth_failed",
+      step: "authenticate",
+      message: "auth_failed",
+    });
+    expect(error).not.toHaveProperty("detail");
+    expect(info.mock.calls).toEqual(
+      ["handshake", "authorize", "sign_in", "authenticate"].map((name) => [
+        "[OpenQuester Activity]",
+        name,
+      ]),
+    );
+    expect(failure).toHaveBeenCalledExactlyOnceWith(
+      "[OpenQuester Activity]",
+      "authenticate",
+      "auth_failed",
+    );
+    fetchMock.mockResolvedValueOnce(Response.json({ user, accessToken: "new-token" }));
     await expect(startActivity(settings)).resolves.toMatchObject({ user });
   });
 

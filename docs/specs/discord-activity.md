@@ -127,9 +127,12 @@ the tunnel host, and launch from a voice channel. Vite proxies `/v1` and
 
 - The loading screen names the startup step; a step that hangs fails with the
   step's name (`handshake` 15 s, `authorize` 120 s, `sign_in` 20 s,
-  `authenticate` 15 s) and the error detail below it.
-- Console lines start with `[OpenQuester Activity]` and include the client id
-  and launch query. The SDK forwards the page's console to Discord's console.
+  `authenticate` 15 s). The page shows localized failures and lets users retry.
+- Local console lines start with `[OpenQuester Activity]` and identify the
+  step and failure code or a presence failure. SDK console forwarding is
+  disabled. Vite drops SDK console calls in development and production because
+  the SDK can log entire rejected frames. Keep launch parameters, raw errors,
+  tokens and private game credentials out of diagnostics.
 - Easiest console: run Discord in a browser (discord.com/app), launch the
   Activity, open DevTools and pick the `discordsays.com` frame in the console's
   context menu. The desktop app needs Developer Mode plus DevTools enabled in
