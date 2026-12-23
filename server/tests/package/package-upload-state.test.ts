@@ -224,12 +224,16 @@ describe("Package upload state", () => {
     const editPackage =
       (await permissions.findOneBy({ name: Permissions.EDIT_PACKAGE })) ??
       (await permissions.save({ name: Permissions.EDIT_PACKAGE }));
-    await userRepo.save({ ...other.user, permissions: [editPackage] });
-    await container.resolve(UserCacheStore).delete(other.user.id);
+    const editor = await userRepo.save({ ...other.user, permissions: [editPackage] });
 
     const confirmed = await http.get(path).set("Cookie", other.cookie).expect(200);
     expect(confirmed.body.status).toBe("ready");
     expect(head).toHaveBeenCalledTimes(1);
+
+    // A delayed cache refill can still contain the old grant after revocation.
+    await userRepo.save({ ...editor, permissions: [] });
+    jest.spyOn(container.resolve(UserCacheStore), "get").mockResolvedValue(editor);
+    await http.get(path).set("Cookie", other.cookie).expect(403);
   });
 
   it("shares upload check slots and cooldowns between independent gates", async () => {
