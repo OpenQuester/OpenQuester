@@ -21,7 +21,9 @@ export class GameExpirationHandler implements RedisExpirationHandler {
   }
 
   public supports(key: string): boolean {
-    return key.startsWith(`${GAME_NAMESPACE}:`);
+    // Timer, queue and rate keys must never trigger game index cleanup.
+    const [namespace, gameId, suffix] = key.split(":", 3);
+    return namespace === GAME_NAMESPACE && Boolean(gameId) && suffix === undefined;
   }
 
   public async handle(key: string): Promise<void> {

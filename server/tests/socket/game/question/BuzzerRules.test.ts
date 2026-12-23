@@ -11,6 +11,8 @@ import { QuestionState } from "domain/types/dto/game/state/QuestionState";
 import { BuzzerFalseStartEventPayload } from "domain/types/socket/events/game/BuzzerFalseStartEventPayload";
 import { QuestionAnswerEventPayload } from "domain/types/socket/events/game/QuestionAnswerEventPayload";
 import { User } from "infrastructure/database/models/User";
+import { socketCredentials } from "tests/e2e/harness/socketCredentials";
+import { createHttpTestClient } from "tests/e2e/harness/HttpTestClient";
 import { SocketGameTestSuite } from "tests/socket/game/utils/SocketGameTestSuite";
 import { INSTANT_BUZZER_SETTINGS } from "tests/socket/game/utils/SocketGameTestLobbyUtils";
 import { SocketGameTestUtils } from "tests/socket/game/utils/SocketIOGameTestUtils";
@@ -42,6 +44,22 @@ describe("Buzzer rules", () => {
   });
 
   describe("false start", () => {
+    it("provides the server clock when authenticating a game socket", async () => {
+      await suite.scenario(async () => {
+        const { cookie } = await utils.createAndLoginUser(userRepo, app, "buzzer-clock");
+        const socket = await utils.createUnauthenticatedGameClient();
+        const before = Date.now();
+        const response = await createHttpTestClient(suite.serverUrl)
+          .post("/v1/auth/socket")
+          .set("Cookie", cookie)
+          .send(await socketCredentials(socket));
+
+        expect(response.status).toBe(200);
+        expect(response.body.serverTimeMs).toBeGreaterThanOrEqual(before);
+        expect(response.body.serverTimeMs).toBeLessThanOrEqual(Date.now());
+      });
+    });
+
     it("locks a player who presses before the buzzer opens", async () => {
       await suite.scenario(async (scenario) => {
         utils.gameSettings = DEFAULT_GAME_SETTINGS;

@@ -1,3 +1,4 @@
+export const USER_NOTIFICATION_ROOM_PREFIX = "user-change-";
 export const SOCKET_REDIS_NSP = "socket";
 export const SOCKET_ROOT_NAMESPACE = "/";
 export const SOCKET_SESSION_PREFIX = `${SOCKET_REDIS_NSP}:session`;

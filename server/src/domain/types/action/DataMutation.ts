@@ -148,7 +148,8 @@ export type DataMutation =
   | UpdateSocketSessionMutation
   | UpdatePlayerStatsMutation
   | DeleteGameMutation
-  | DisconnectSocketMutation;
+  | DisconnectSocketMutation
+  | { readonly type: DataMutationType.REMOVE_GAME_ACCESS; readonly userId: number };
 
 /** Create a SAVE_GAME mutation. */
 export class DataMutationConverter {

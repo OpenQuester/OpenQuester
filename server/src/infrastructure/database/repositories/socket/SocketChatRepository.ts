@@ -1,6 +1,9 @@
 import { singleton } from "tsyringe";
 
 import { GAME_CHAT_NSP, GAME_CHAT_TTL } from "domain/constants/game";
+import { SOCKET_SESSION_PREFIX, SOCKET_USER_PREFIX } from "domain/constants/socket";
+import { ClientResponse } from "domain/enums/ClientResponse";
+import { ClientError } from "domain/errors/ClientError";
 import { ChatMapper } from "domain/mappers/ChatMapper";
 import { ChatMessageDTO } from "domain/types/dto/game/chat/ChatMessageDTO";
 import { ChatSaveInputData } from "domain/types/socket/chat/ChatSaveInputData";
@@ -33,10 +36,33 @@ export class SocketChatRepository {
 
     const key = this.getGameChatKey(data.gameId, data.gameCreatedAt);
 
-    const pipeline = this.redisRepository.pipeline();
-    pipeline.zadd(key, message.timestamp.getTime(), JSON.stringify(message));
-    pipeline.expire(key, GAME_CHAT_TTL);
-    await pipeline.exec();
+    // Direct chat bypasses the game lock. Close the gap between checking the
+    // player snapshot and appending the message if a kick wins that race.
+    const keys = [key];
+    if (!data.system) {
+      keys.push(`${SOCKET_SESSION_PREFIX}:${data.socketId}`, `${SOCKET_USER_PREFIX}:${data.user}`);
+    }
+    const saved = await this.redisRepository.eval(
+      `if KEYS[2] then
+         if redis.call('HGET', KEYS[2], 'gameId') ~= ARGV[4] or
+            redis.call('HGET', KEYS[2], 'id') ~= ARGV[5] or
+            redis.call('GET', KEYS[3]) ~= ARGV[6] then return 0 end
+       end
+       redis.call('ZADD', KEYS[1], ARGV[1], ARGV[2])
+       redis.call('EXPIRE', KEYS[1], ARGV[3])
+       return 1`,
+      keys.length,
+      ...keys,
+      message.timestamp.getTime(),
+      JSON.stringify(message),
+      GAME_CHAT_TTL,
+      data.gameId,
+      data.user,
+      data.socketId ?? ""
+    );
+    if (saved !== 1) {
+      throw new ClientError(ClientResponse.NOT_IN_GAME);
+    }
 
     return {
       ...message,

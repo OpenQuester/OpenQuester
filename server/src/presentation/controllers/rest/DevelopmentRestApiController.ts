@@ -1,3 +1,5 @@
+import { saveLoginSession } from "presentation/middleware/saveLoginSession";
+import { ClientError } from "domain/errors/ClientError";
 import { GameService } from "application/services/game/GameService";
 import { PermissionService } from "application/services/permission/PermissionService";
 import { UserService } from "application/services/user/UserService";
@@ -78,27 +80,14 @@ export class DevelopmentRestApiController {
           }
         }
 
-        req.session.userId = user.id;
-        req.session.isGuest = user.is_guest;
-        req.session.save((err) => {
-          if (err) {
-            this.logger.error(`Session save error: ${err}`, {
-              prefix: LogPrefix.DEV
-            });
-
-            return res.status(500).json({ error: "Session save failed" });
-          }
-
-          // Signed session value to put it in Postman
-          const signedSessionID =
-            "s:" + cookieSignature.sign(req.sessionID, this.env.SESSION_SECRET!);
-          res.json({
-            success: true,
-            user,
-            sessionToken: signedSessionID
-          });
-        });
+        await saveLoginSession(req, this.userService, user.id);
+        // Signed session value to put it in Postman
+        const signedSessionID = "s:" + cookieSignature.sign(req.sessionID, this.env.SESSION_SECRET!);
+        res.json({ success: true, user, sessionToken: signedSessionID });
       } catch (error) {
+        if (error instanceof ClientError && error.code === 401) {
+          return res.status(401).json({ error: "Access denied" });
+        }
         this.logger.error(`Login error: ${error}`, {
           prefix: LogPrefix.DEV
         });

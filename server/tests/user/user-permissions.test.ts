@@ -1,6 +1,9 @@
-import { DataSource, Repository } from "typeorm";
+import { container } from "tsyringe";
+import { type DataSource, type Repository } from "typeorm";
 
+import { USER_RELATIONS, USER_SELECT_FIELDS } from "domain/constants/user";
 import { Permissions } from "domain/enums/Permissions";
+import { UserCacheStore } from "infrastructure/cache/UserCacheStore";
 import { Permission } from "infrastructure/database/models/Permission";
 import { User } from "infrastructure/database/models/User";
 import { createHttpTestClient, type HttpTestClient } from "tests/e2e/harness/HttpTestClient";
@@ -106,6 +109,48 @@ describe("User Permissions Management", () => {
     const permissionNames = updateRes.body.data.permissions.map((p: Permission) => p.name);
     expect(permissionNames).toContain(Permissions.EDIT_PACKAGE);
     expect(permissionNames).toContain(Permissions.DELETE_PACKAGE);
+  });
+
+  it.each([
+    ["revocation", 403],
+    ["ban", 401]
+  ] as const)("ignores a delayed user cache fill after %s", async (change, expectedStatus) => {
+    const admin = await createUser(userRepo, [
+      await preparePermission(permRepo, Permissions.MANAGE_PERMISSIONS),
+      await preparePermission(permRepo, Permissions.ADMIN_PANEL_ACCESS),
+      await preparePermission(permRepo, Permissions.BAN_USERS)
+    ]);
+    const staff = await createTargetUser(userRepo, [
+      await preparePermission(permRepo, Permissions.GET_ALL_USERS)
+    ]);
+    const login = (userId: number) => http.post("/v1/test/login").send({ userId }).expect(200);
+    const adminCookie = (await login(admin.id)).headers["set-cookie"];
+    const staffCookie = (await login(staff.id)).headers["set-cookie"];
+    const listUsers = () => http.get("/v1/users?limit=10&offset=0").set("Cookie", staffCookie);
+    await listUsers().expect(200);
+
+    // Split a concurrent read at the SQL/Redis boundary. Deliver its old result only
+    // after the real mutation has committed and finished invalidating user keys.
+    const previous = await userRepo.findOneOrFail({
+      where: { id: staff.id },
+      relations: USER_RELATIONS
+    });
+    if (change === "revocation") {
+      await http
+        .patch(`/v1/users/${staff.id}/permissions`)
+        .set("Cookie", adminCookie)
+        .send({ permissions: [] })
+        .expect(200);
+    } else {
+      await http.post(`/v1/admin/api/users/${staff.id}/ban`).set("Cookie", adminCookie).expect(200);
+    }
+
+    await container.resolve(UserCacheStore).set(previous, {
+      select: USER_SELECT_FIELDS,
+      relations: USER_RELATIONS,
+      relationSelects: { avatar: ["id", "filename"], permissions: ["id", "name"] }
+    });
+    await listUsers().expect(expectedStatus);
   });
 
   it("should require manage_permissions permission", async () => {
