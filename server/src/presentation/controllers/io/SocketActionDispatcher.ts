@@ -3,6 +3,8 @@ import { type Socket } from "socket.io";
 import { GameActionExecutor } from "application/executors/GameActionExecutor";
 import { GameActionBroadcastService } from "application/services/broadcast/GameActionBroadcastService";
 import { ClientResponse } from "domain/enums/ClientResponse";
+import { GameActionType } from "domain/enums/GameActionType";
+import { HttpStatus } from "domain/enums/HttpStatus";
 import { ClientError } from "domain/errors/ClientError";
 import { ErrorController } from "domain/errors/ErrorController";
 import { type GameAction } from "domain/types/action/GameAction";
@@ -91,41 +93,7 @@ export class SocketActionDispatcher {
           socketId: socket.id
         });
 
-        // 1. Validate input
-        let scriptStep: number | undefined;
-        let scriptQuestionId: number | undefined;
-        let input = rawData;
-        if (
-          rawData &&
-          typeof rawData === "object" &&
-          !Array.isArray(rawData) &&
-          "scriptStep" in rawData
-        ) {
-          const {
-            scriptStep: suppliedStep,
-            scriptQuestionId: suppliedQuestionId,
-            ...rest
-          } = rawData as Record<string, unknown>;
-          if (
-            typeof suppliedQuestionId !== "number" ||
-            !Number.isSafeInteger(suppliedQuestionId) ||
-            suppliedQuestionId <= 0
-          ) {
-            throw new ClientError(ClientResponse.VALIDATION_ERROR);
-          }
-          if (
-            typeof suppliedStep !== "number" ||
-            !Number.isInteger(suppliedStep) ||
-            suppliedStep < 0 ||
-            suppliedStep > 128
-          ) {
-            throw new ClientError(ClientResponse.VALIDATION_ERROR);
-          }
-          scriptQuestionId = suppliedQuestionId;
-          scriptStep = suppliedStep;
-          input = rest;
-        }
-        const payload = entry.inputValidator ? entry.inputValidator(input) : (input ?? {});
+        const { payload, scriptStep, scriptQuestionId } = this.validateInput(entry, rawData);
 
         // 2. Resolve gameId
         const gameId = entry.gameIdStrategy === GameIdStrategy.FROM_PAYLOAD
@@ -152,7 +120,10 @@ export class SocketActionDispatcher {
 
         // 4. Build action
         const action = this.buildAction(socket, entry, payload, gameId, session.sessionVersion ?? 0);
-        if (scriptStep !== undefined) { action.scriptStep = scriptStep; action.scriptQuestionId = scriptQuestionId; }
+        if (scriptStep !== undefined) {
+          action.scriptStep = scriptStep;
+          action.scriptQuestionId = scriptQuestionId;
+        }
 
         // 5. Submit
         await (entry.directExecution
@@ -171,6 +142,42 @@ export class SocketActionDispatcher {
   // ════════════════════════════════════════════════════════════════════════
   //  Action builder
   // ════════════════════════════════════════════════════════════════════════
+
+  private validateInput(entry: SocketActionEntry, rawData: unknown) {
+    // Socket.IO supplies a transport reason for disconnect. It is never game input.
+    const input = entry.actionType === GameActionType.DISCONNECT ? {} : (rawData ?? {});
+    if (typeof input !== "object" || Object.getPrototypeOf(input) !== Object.prototype) {
+      throw new ClientError(ClientResponse.VALIDATION_ERROR, HttpStatus.BAD_REQUEST, {
+        error: "Expected an object"
+      });
+    }
+
+    const { scriptStep, scriptQuestionId, ...body } = input as Record<string, unknown>;
+    if (!entry.inputValidator && Object.keys(body).length !== 0) {
+      throw new ClientError(ClientResponse.VALIDATION_ERROR, HttpStatus.BAD_REQUEST, {
+        error: "Expected an empty command"
+      });
+    }
+    const payload = entry.inputValidator ? entry.inputValidator(body) : {};
+    if (scriptStep === undefined && scriptQuestionId === undefined) {
+      return { payload };
+    }
+    const validStep =
+      typeof scriptStep === "number" &&
+      Number.isInteger(scriptStep) &&
+      scriptStep >= 0 &&
+      scriptStep <= 128;
+    const validQuestion =
+      typeof scriptQuestionId === "number" &&
+      Number.isSafeInteger(scriptQuestionId) &&
+      scriptQuestionId > 0;
+    if (!validStep || !validQuestion) {
+      throw new ClientError(ClientResponse.VALIDATION_ERROR, HttpStatus.BAD_REQUEST, {
+        error: "Invalid script step or question ID"
+      });
+    }
+    return { payload, scriptStep, scriptQuestionId };
+  }
 
   private buildAction(
     socket: Socket,

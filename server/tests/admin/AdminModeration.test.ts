@@ -424,7 +424,7 @@ describe("Admin panel moderation", () => {
         const setup = await utils.setupGameTestEnvironment(userRepo, app, 2, 0);
         await utils.startGame(setup.showmanSocket);
         const mod = await moderator();
-        const actor = scenario.actor(setup.playerSockets[0]);
+        const playerSocket = setup.playerSockets[0];
         const recipients = [setup.showmanSocket, ...setup.playerSockets].map((socket) =>
           scenario.actor(socket)
         );
@@ -452,10 +452,7 @@ describe("Admin panel moderation", () => {
 
         for (const command of commands) {
           if (command.type === GameActionType.UNPAUSE) {
-            const paused = scenario.waitForEvent(
-              setup.playerSockets[0],
-              SocketIOGameEvents.GAME_PAUSE
-            );
+            const paused = scenario.waitForEvent(playerSocket, SocketIOGameEvents.GAME_PAUSE);
             await http
               .post(`/v1/admin/api/games/${setup.gameId}/pause`)
               .set("Cookie", mod.cookie)
@@ -470,25 +467,36 @@ describe("Admin panel moderation", () => {
           const probe = scenario.createAcceptedActionProbe({
             gameId: setup.gameId,
             actionType: command.type,
-            socketId: actor.socketId
+            socketId: scenario.actor(playerSocket).socketId
           });
-          const accepted = probe.waitForCount(1);
+          if (command.type !== GameActionType.PLAYER_KICK) {
+            const malformed = scenario.waitForEvent<{ message: string }>(
+              playerSocket,
+              SocketIOEvents.ERROR
+            );
+            scenario.actor(playerSocket).emit(command.event, {
+              moderator: true,
+              socketId: "SYSTEM",
+              adminUserId: mod.user.id
+            });
+            expect((await malformed).message).toContain("Expected an empty command");
+          }
           const rejected = scenario.waitForEvent<{ message: string }>(
-            setup.playerSockets[0],
+            playerSocket,
             SocketIOEvents.ERROR
           );
           scenario
-            .actor(setup.playerSockets[0])
+            .actor(playerSocket)
             .emit(
               command.event,
               command.type === GameActionType.PLAYER_KICK
                 ? { playerId: setup.playerUsers[1].id }
-                : { moderator: true, socketId: "SYSTEM", adminUserId: mod.user.id }
+                : {}
             );
-          const [error] = await Promise.all([rejected, accepted]);
+          const error = await rejected;
           expect(error.message).toBe(command.error);
           await scenario.assert.waitForActionsComplete({ gameId: setup.gameId });
-          expect(probe.records()).toHaveLength(1);
+          expect(probe.records()).toHaveLength(0);
           await scenario.assert.noInboundMany({
             actors: recipients,
             event: command.broadcast,

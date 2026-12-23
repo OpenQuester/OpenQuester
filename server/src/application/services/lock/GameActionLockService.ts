@@ -2,7 +2,7 @@ import { randomUUID } from "crypto";
 import { singleton } from "tsyringe";
 
 import { COMPARE_AND_DELETE_SCRIPT, DRAIN_AND_REACQUIRE_SCRIPT } from "domain/lua/actionLuaScripts";
-import { lockKey } from "domain/constants/redisKeys";
+import { lockKey, queueBytesKey } from "domain/constants/redisKeys";
 import { RedisService } from "application/services/redis/RedisService";
 
 /**
@@ -137,11 +137,12 @@ export class GameActionLockService {
 
     const result = (await this.redisService.eval(
       DRAIN_AND_REACQUIRE_SCRIPT,
-      4,
+      5,
       lockKey,
       queueKey,
       gameKey,
       timerKey,
+      queueBytesKey(queueKey),
       currentToken,
       newToken,
       lockTtl,

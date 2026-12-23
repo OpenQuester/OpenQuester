@@ -753,6 +753,9 @@ export class SocketGameTestEventUtils {
 
       try {
         const result = await originalQueueActionAndTryStartProcessor(action);
+        if (result.drainOnly) {
+          return result;
+        }
         SocketGameTestEventUtils.emitActionLifecycle({
           gameId: action.gameId,
           kind: "accepted-enqueue",
